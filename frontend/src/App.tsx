@@ -6,6 +6,7 @@ import { ApplicationsPage } from './pages/ApplicationsPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { JobDetailPage } from './pages/JobDetailPage'
 import { JobsPage } from './pages/JobsPage'
+import { LocalAgentPage } from './pages/LocalAgentPage'
 import { PortalPage } from './pages/PortalPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { ResumeStudioPage } from './pages/ResumeStudioPage'
@@ -22,6 +23,7 @@ export default function App() {
             <Route index element={<DashboardPage />} />
             <Route path="jobs" element={<JobsPage />} />
             <Route path="jobs/:jobId" element={<JobDetailPage />} />
+            <Route path="agent" element={<LocalAgentPage />} />
             <Route path="portal" element={<PortalPage />} />
             <Route path="applications" element={<ApplicationsPage />} />
             <Route path="profile" element={<ProfilePage />} />

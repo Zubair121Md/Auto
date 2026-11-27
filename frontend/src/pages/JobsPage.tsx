@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
   discoverJobs,
@@ -24,16 +24,36 @@ const INDIA_CITIES = [
   { key: 'remote_india', label: 'Remote (India)' },
 ]
 
+const ALL_CITY_KEYS = INDIA_CITIES.map((c) => c.key)
+
 export function JobsPage() {
   const queryClient = useQueryClient()
+  const [searchParams] = useSearchParams()
+  const viewAll = searchParams.get('view') === 'all'
+  const minScoreParam = searchParams.get('min_score')
+  const userStateParam = searchParams.get('user_state') || ''
+  const openableParam = searchParams.get('openable') === '1'
+
   const [q, setQ] = useState('')
-  const [cities, setCities] = useState<string[]>(['hyderabad', 'bangalore'])
+  const [cities, setCities] = useState<string[]>(
+    viewAll ? ALL_CITY_KEYS : ['hyderabad', 'bangalore'],
+  )
   const [roleSlug, setRoleSlug] = useState('')
   const [source, setSource] = useState('')
   const [workMode, setWorkMode] = useState('')
   const [lpaFit, setLpaFit] = useState('')
+  const [userState, setUserState] = useState(userStateParam)
+  const [minScore, setMinScore] = useState(minScoreParam || '')
+  const [openableOnly, setOpenableOnly] = useState(openableParam)
   const [message, setMessage] = useState('')
   const [query, setQuery] = useState('analyst OR business analyst OR data analyst OR python')
+
+  useEffect(() => {
+    if (viewAll) setCities(ALL_CITY_KEYS)
+    if (userStateParam) setUserState(userStateParam)
+    if (minScoreParam) setMinScore(minScoreParam)
+    if (openableParam) setOpenableOnly(true)
+  }, [viewAll, userStateParam, minScoreParam, openableParam])
 
   const filters = useMemo(
     () => ({
@@ -43,9 +63,13 @@ export function JobsPage() {
       source,
       work_mode: workMode,
       lpa_fit: lpaFit,
+      user_state: userState || undefined,
+      min_score: minScore || undefined,
+      unapplied_only: true,
+      openable_only: openableOnly || undefined,
       india_only: 'true',
     }),
-    [q, cities, roleSlug, source, workMode, lpaFit],
+    [q, cities, roleSlug, source, workMode, lpaFit, userState, minScore, openableOnly],
   )
 
   const jobsQuery = useQuery({ queryKey: ['jobs', filters], queryFn: () => fetchJobs(filters) })
@@ -53,7 +77,7 @@ export function JobsPage() {
   const sourcesQuery = useQuery({ queryKey: ['integrations'], queryFn: fetchIntegrations })
 
   const discoverMutation = useMutation({
-    mutationFn: () => discoverJobs({ query, limit: 25 }),
+    mutationFn: () => discoverJobs({ query, limit: 50 }),
     onSuccess: async (result) => {
       const parts = Object.entries(result.per_source || {})
         .map(([k, v]) => `${k} +${v.created}`)
@@ -70,6 +94,7 @@ export function JobsPage() {
       updateJobState(id, action),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
     },
   })
 
@@ -78,6 +103,7 @@ export function JobsPage() {
     onSuccess: async () => {
       setMessage('Application prepared — review it under Applications.')
       await queryClient.invalidateQueries({ queryKey: ['applications'] })
+      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
     },
     onError: (err: Error) => setMessage(err.message),
   })
@@ -89,17 +115,18 @@ export function JobsPage() {
   const continuous = (sourcesQuery.data ?? []).filter(
     (s) => (s.configuration_json as { continuous?: boolean })?.continuous || s.status === 'Available',
   )
+  const jobCount = jobsQuery.data?.length ?? 0
 
   return (
     <section className="space-y-6">
       <div>
-        <p className="text-sm font-semibold text-[var(--accent)]">India only</p>
+        <p className="text-sm font-semibold text-[var(--accent)]">India · unapplied only</p>
         <h1 className="mt-1 text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
           Jobs
         </h1>
         <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-          Tick the cities you want. Hyderabad and Bangalore are on by default. Matching is
-          case-insensitive (analyst = Analyst).
+          Showing roles you have not marked submitted yet. Submitted ones live under Applications.
+          Dashboard cards open this page with the matching filter.
         </p>
       </div>
 
@@ -137,7 +164,7 @@ export function JobsPage() {
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => setCities(INDIA_CITIES.map((c) => c.key))}
+            onClick={() => setCities(ALL_CITY_KEYS)}
           >
             Select all India
           </button>
@@ -158,7 +185,14 @@ export function JobsPage() {
           >
             {discoverMutation.isPending ? 'Running…' : 'Discover across APIs'}
           </button>
+          <Link to="/portal" className="btn-secondary">
+            Crawl employer boards
+          </Link>
         </div>
+        <p className="mt-2 text-xs text-[var(--ink-muted)]">
+          Chips below are capability flags — “Available” means the connector can run. Use Discover
+          or Portal crawl to pull jobs. LinkedIn/Naukri stay unavailable by design.
+        </p>
         <div className="mt-3 flex flex-wrap gap-2 text-xs text-[var(--ink-muted)]">
           {(sourcesQuery.data ?? []).map((src) => (
             <span
@@ -222,7 +256,42 @@ export function JobsPage() {
           <option value="below_target">Below target</option>
           <option value="missing_jd">Missing in JD</option>
         </select>
+        <select
+          className="input max-w-[10rem]"
+          value={userState}
+          onChange={(e) => setUserState(e.target.value)}
+        >
+          <option value="">Any state</option>
+          <option value="interested">Interested</option>
+          <option value="saved">Saved</option>
+          <option value="new">New</option>
+        </select>
+        <select
+          className="input max-w-[10rem]"
+          value={minScore}
+          onChange={(e) => setMinScore(e.target.value)}
+        >
+          <option value="">Any score</option>
+          <option value="55">Strong (55+)</option>
+          <option value="70">Very strong (70+)</option>
+        </select>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={openableOnly}
+            onChange={(e) => setOpenableOnly(e.target.checked)}
+          />
+          Openable URL only
+        </label>
       </div>
+
+      <p className="text-sm text-[var(--ink-muted)]">
+        Showing <strong className="text-[var(--ink)]">{jobCount}</strong> unapplied jobs
+        {cities.length < ALL_CITY_KEYS.length
+          ? ` in ${cities.length} cities — click “Select all India” or a dashboard card to widen`
+          : ' across India cities'}
+        .
+      </p>
 
       <div className="space-y-3">
         {(jobsQuery.data ?? []).map((job) => (
@@ -239,7 +308,8 @@ export function JobsPage() {
         )}
         {!jobsQuery.isLoading && !(jobsQuery.data ?? []).length && (
           <p className="text-sm text-[var(--ink-muted)]">
-            No India jobs for these cities yet — tick more cities or run discovery / Portal crawl.
+            No unapplied India jobs for these filters — widen cities, clear filters, or run
+            Discover / Portal crawl.
           </p>
         )}
       </div>

@@ -94,7 +94,7 @@ def _run_employer_crawl() -> None:
         result = asyncio.run(
             employer_discovery.crawl_employer_batch(
                 db,
-                batch_size=25,
+                batch_size=100,
                 query=settings.scheduler_default_query,
             )
         )

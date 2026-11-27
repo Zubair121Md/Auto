@@ -120,6 +120,43 @@ def update_task(
     if error is not None:
         task.last_error = error
     task.updated_at = datetime.now(timezone.utc)
+
+    # Keep Applications list in sync with assist progress
+    if task.task_type == "assist_apply" and status in {
+        "running",
+        "awaiting_approval",
+        "done",
+        "failed",
+        "needs_user",
+    }:
+        app = db.query(Application).filter(Application.id == task.application_id).first()
+        if app and app.status not in {"SUBMITTED_BY_USER", "WITHDRAWN"}:
+            stage = {
+                "running": "BROWSER_OPENED",
+                "needs_user": "NEEDS_USER",
+                "awaiting_approval": "AWAITING_YOUR_SUBMIT",
+                "done": "READY_TO_APPLY",
+                "failed": app.status,
+            }.get(status or "", app.status)
+            if status == "awaiting_approval":
+                app.status = "READY_TO_APPLY"
+            elif status == "running" and app.status in {"USER_REVIEW", "DISCOVERED", "READY_TO_APPLY"}:
+                # Keep approval gate if still USER_REVIEW; otherwise note agent stage
+                pass
+            app.prepared_payload_json = {
+                **(app.prepared_payload_json or {}),
+                "agent_stage": stage,
+                "agent_task_id": str(task.id),
+                "agent_status": status,
+                "agent_result": result or task.result_json,
+            }
+            if status == "awaiting_approval":
+                app.notes = (
+                    (app.notes or "")
+                    + ("\n" if app.notes else "")
+                    + "Local agent filled fields — review in browser and mark submitted here."
+                ).strip()
+
     db.commit()
     db.refresh(task)
     return task
@@ -195,12 +232,77 @@ def worker_status_summary(db: Session) -> dict[str, Any]:
             }
         )
     queued = db.query(AgentTask).filter(AgentTask.status == "queued").count()
-    running = db.query(AgentTask).filter(AgentTask.status.in_(["claimed", "running", "needs_user"])).count()
+    running = db.query(AgentTask).filter(
+        AgentTask.status.in_(["claimed", "running", "needs_user", "awaiting_approval"])
+    ).count()
+    recent = (
+        db.query(AgentTask)
+        .order_by(AgentTask.updated_at.desc())
+        .limit(15)
+        .all()
+    )
+    activity = [_task_activity_row(t) for t in recent]
+    current = next(
+        (
+            a
+            for a in activity
+            if a["status"] in {"claimed", "running", "needs_user", "awaiting_approval"}
+        ),
+        None,
+    )
     return {
         "workers": online,
         "any_online": any(w["fresh"] for w in online),
         "queued_tasks": queued,
         "active_tasks": running,
+        "current": current,
+        "recent_activity": activity,
+    }
+
+
+def _task_activity_row(task: AgentTask) -> dict[str, Any]:
+    payload = task.payload_json or {}
+    job = payload.get("job") if isinstance(payload.get("job"), dict) else {}
+    title = (
+        job.get("title")
+        or payload.get("job_title")
+        or (payload.get("prepared_payload_json") or {}).get("job_title")
+        or "Task"
+    )
+    company = job.get("company") or payload.get("company_name") or ""
+    url = job.get("canonical_url") or payload.get("canonical_url") or ""
+    result = task.result_json or {}
+    verb = {
+        "verify_posting": "Checking if posting is still active",
+        "assist_apply": "Assisting apply (fill form, pause before submit)",
+    }.get(task.task_type, task.task_type)
+    status_label = {
+        "queued": "Queued",
+        "claimed": "Claimed by worker",
+        "running": "Running in browser",
+        "needs_user": "Needs you (login/CAPTCHA)",
+        "awaiting_approval": "Filled — waiting for you to submit",
+        "done": "Done",
+        "failed": "Failed",
+    }.get(task.status, task.status)
+    detail = result.get("message") or result.get("reason") or task.last_error or ""
+    if task.task_type == "verify_posting" and "active" in result:
+        detail = f"{'Active' if result.get('active') else 'Expired/inactive'} — {result.get('reason') or ''}"
+    return {
+        "id": str(task.id),
+        "task_type": task.task_type,
+        "status": task.status,
+        "status_label": status_label,
+        "action": verb,
+        "title": title,
+        "company": company,
+        "url": url,
+        "application_id": str(task.application_id),
+        "worker_id": task.worker_id,
+        "detail": detail,
+        "result": result,
+        "updated_at": task.updated_at.isoformat() if task.updated_at else None,
+        "created_at": task.created_at.isoformat() if task.created_at else None,
     }
 
 

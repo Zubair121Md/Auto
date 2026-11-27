@@ -25,7 +25,7 @@ class EmployerBoardOut(BaseModel):
 
 
 class EmployerCrawlRequest(BaseModel):
-    batch_size: int = Field(default=25, ge=1, le=100)
+    batch_size: int = Field(default=100, ge=1, le=500)
     query: str = "analyst OR python OR developer OR business"
     region: str = ""
     ats_type: str = ""

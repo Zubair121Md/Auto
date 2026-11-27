@@ -11,7 +11,8 @@ export function DashboardPage() {
   const apps = useQuery({ queryKey: ['applications'], queryFn: fetchApplications })
 
   const discover = useMutation({
-    mutationFn: () => discoverJobs({ query: 'analyst OR business analyst OR python OR developer', limit: 25 }),
+    mutationFn: () =>
+      discoverJobs({ query: 'analyst OR business analyst OR python OR developer', limit: 50 }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
       await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
@@ -20,6 +21,7 @@ export function DashboardPage() {
   })
 
   const pendingReview = (apps.data ?? []).filter((a) => a.status === 'USER_REVIEW').length
+  const openable = (stats.data as { openable_listings?: number } | undefined)?.openable_listings
 
   return (
     <section className="space-y-6">
@@ -33,8 +35,7 @@ export function DashboardPage() {
             Dashboard
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-[var(--ink-muted)]">
-            Discover roles, match them to your resume tracks and LPA targets, then approve before
-            anything is submitted.
+            Click a card to open that list. Discover roles, then prepare → assist → you submit.
           </p>
         </div>
         <button
@@ -62,18 +63,38 @@ export function DashboardPage() {
       )}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <StatCard label="Jobs in pipeline" value={String(stats.data?.jobs_total ?? '—')} />
-        <StatCard label="Strong matches" value={String(stats.data?.strong_matches ?? '—')} />
-        <StatCard label="Interested" value={String(stats.data?.interested ?? '—')} />
-        <StatCard label="Openable listings" value={String((stats.data as { openable_listings?: number } | undefined)?.openable_listings ?? '—')} />
-        <StatCard label="Awaiting your approval" value={String(pendingReview)} />
+        <StatCard
+          label="Jobs in pipeline"
+          value={String(stats.data?.jobs_total ?? '—')}
+          to="/jobs?view=all"
+        />
+        <StatCard
+          label="Strong matches"
+          value={String(stats.data?.strong_matches ?? '—')}
+          to="/jobs?view=all&min_score=55"
+        />
+        <StatCard
+          label="Interested"
+          value={String(stats.data?.interested ?? '—')}
+          to="/jobs?view=all&user_state=interested"
+        />
+        <StatCard
+          label="Openable listings"
+          value={String(openable ?? '—')}
+          to="/jobs?view=all&openable=1"
+        />
+        <StatCard
+          label="Awaiting your approval"
+          value={String(pendingReview)}
+          to="/applications?status=USER_REVIEW"
+        />
       </div>
 
       <div className="panel p-5 text-sm text-[var(--ink-muted)]">
         <p className="font-semibold text-[var(--ink)]">How to apply</p>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
           <li>
-            <Link className="text-[var(--accent)] underline" to="/jobs">
+            <Link className="text-[var(--accent)] underline" to="/jobs?view=all">
               Jobs
             </Link>{' '}
             → pick a role → <strong>Prepare application</strong>
@@ -82,9 +103,15 @@ export function DashboardPage() {
             <Link className="text-[var(--accent)] underline" to="/applications">
               Applications
             </Link>{' '}
-            → Approve → <strong>Open listing</strong> on the company site
+            → Approve → <strong>Assist apply</strong> (Local agent fills)
           </li>
-          <li>Submit on their site, then mark “I submitted” here</li>
+          <li>
+            Watch progress under{' '}
+            <Link className="text-[var(--accent)] underline" to="/agent">
+              Local agent
+            </Link>
+            , then submit yourself and mark submitted
+          </li>
         </ol>
       </div>
 
@@ -117,41 +144,21 @@ export function DashboardPage() {
             </dl>
           )}
         </div>
-
-        <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
-          <h2 className="font-semibold">Your flow</h2>
-          <ul className="mt-3 space-y-2 text-sm text-[var(--ink-muted)]">
-            <li>✓ Discover + HTTP active check; Playwright verify via local worker</li>
-            <li>✓ Match roles (analyst ≈ Analyst) + LPA targets</li>
-            <li>✓ Assist apply with ATS adapters + answer memory</li>
-            <li>✓ Approve before submit — no job-site passwords in the cloud</li>
-          </ul>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Link to="/jobs" className="btn-secondary">
-              Jobs
-            </Link>
-            <Link to="/applications" className="btn-primary">
-              Applications
-            </Link>
-            <Link to="/profile" className="btn-secondary">
-              Profile / LPA
-            </Link>
-            <Link to="/settings" className="btn-secondary">
-              Settings
-            </Link>
-          </div>
-        </div>
       </div>
     </section>
   )
 }
 
-function StatCard({ label, value }: { label: string; value: string }) {
+function StatCard({ label, value, to }: { label: string; value: string; to: string }) {
   return (
-    <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-4 shadow-sm">
+    <Link
+      to={to}
+      className="block rounded-[var(--radius)] border border-[var(--line)] bg-white p-4 shadow-sm transition hover:border-[var(--accent)] hover:shadow-md"
+    >
       <p className="text-xs uppercase tracking-wide text-[var(--ink-muted)]">{label}</p>
       <p className="mt-2 text-3xl font-semibold tracking-tight">{value}</p>
-    </div>
+      <p className="mt-2 text-xs font-medium text-[var(--accent)]">View list →</p>
+    </Link>
   )
 }
 

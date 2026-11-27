@@ -369,6 +369,8 @@ def list_jobs(
     user_state: Optional[str] = None,
     min_score: Optional[float] = None,
     india_only: bool = True,
+    unapplied_only: bool = False,
+    openable_only: bool = False,
 ) -> list[Job]:
     query = db.query(Job).filter(Job.status != "expired")
     # Hide placeholder/test listing URLs from the feed
@@ -377,6 +379,20 @@ def list_jobs(
         ~Job.canonical_url.ilike("%example.org%"),
         Job.canonical_url != "about:blank",
     )
+    if openable_only:
+        query = query.filter(
+            Job.canonical_url.isnot(None),
+            Job.canonical_url.ilike("http%"),
+        )
+    if unapplied_only:
+        from app.models.application import Application
+
+        applied_ids = (
+            db.query(Application.job_id)
+            .filter(Application.status == "SUBMITTED_BY_USER")
+            .subquery()
+        )
+        query = query.filter(~Job.id.in_(applied_ids))
     if q:
         like = f"%{q}%"
         query = query.filter(

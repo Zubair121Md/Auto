@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { AnswerMemoryPanel } from '../components/AnswerMemoryPanel'
 import { checkLpa, fetchProfile, saveProfile, saveRoleProfile } from '../lib/api'
 import type { Profile, RoleProfile } from '../types/profile'
 
@@ -294,6 +295,8 @@ export function ProfilePage() {
           )}
         </div>
       </div>
+
+      <AnswerMemoryPanel />
     </section>
   )
 }

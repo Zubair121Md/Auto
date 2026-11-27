@@ -34,9 +34,9 @@ export function PortalPage() {
 
   const sync = useMutation({ mutationFn: syncEmployers, onSuccess: refresh })
   const crawl = useMutation({
-    mutationFn: () =>
+    mutationFn: (batch_size: number) =>
       crawlEmployers({
-        batch_size: 20,
+        batch_size,
         query: 'analyst OR business analyst OR python OR developer',
       }),
     onSuccess: refresh,
@@ -83,14 +83,34 @@ export function PortalPage() {
         <button type="button" className="btn-secondary" disabled={sync.isPending} onClick={() => sync.mutate()}>
           {sync.isPending ? 'Syncing…' : 'Sync employer catalog'}
         </button>
-        <button type="button" className="btn-primary" disabled={crawl.isPending} onClick={() => crawl.mutate()}>
-          {crawl.isPending ? 'Crawling boards…' : 'Crawl next 20 employers'}
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={crawl.isPending}
+          onClick={() => crawl.mutate(100)}
+        >
+          {crawl.isPending ? 'Crawling…' : 'Crawl next 100'}
+        </button>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={crawl.isPending}
+          onClick={() => crawl.mutate(500)}
+        >
+          {crawl.isPending ? 'Crawling boards…' : 'Crawl up to 500 employers'}
         </button>
       </div>
+      <p className="text-xs text-[var(--ink-muted)]">
+        Large crawls rotate never-crawled boards first. Prefer 500 once, not many tiny batches of
+        20. Free Render may time out on huge runs — re-click if needed; progress is saved per board.
+      </p>
       {crawl.data && (
         <p className="rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
           {crawl.data.message}: +{crawl.data.created} new, {crawl.data.updated} updated
           {crawl.data.errors?.length ? ` · ${crawl.data.errors.length} board errors` : ''}
+          {(crawl.data as { verify_tasks_queued?: number }).verify_tasks_queued
+            ? ` · ${(crawl.data as { verify_tasks_queued?: number }).verify_tasks_queued} Playwright checks queued`
+            : ''}
         </p>
       )}
       {crawl.isError && (

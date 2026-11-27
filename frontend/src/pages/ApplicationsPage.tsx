@@ -1,30 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useState } from 'react'
+import { AnswerMemoryPanel } from '../components/AnswerMemoryPanel'
 import { ApplicationReviewPanel } from '../components/ApplicationReviewPanel'
 import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
   approveApplication,
   createAssistTask,
-  fetchAnswerMemory,
   fetchApplications,
   markApplicationSubmitted,
-  saveAnswerMemory,
   updateApplication,
 } from '../lib/api'
 import { ensureExternalUrl } from '../lib/urls'
 
 export function ApplicationsPage() {
   const queryClient = useQueryClient()
+  const [searchParams] = useSearchParams()
+  const statusFilter = searchParams.get('status') || ''
   const apps = useQuery({ queryKey: ['applications'], queryFn: fetchApplications })
-  const memory = useQuery({ queryKey: ['answer-memory'], queryFn: fetchAnswerMemory })
   const [assistMsg, setAssistMsg] = useState('')
-  const [memQ, setMemQ] = useState('')
-  const [memA, setMemA] = useState('')
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['applications'] })
     await queryClient.invalidateQueries({ queryKey: ['answer-memory'] })
+    await queryClient.invalidateQueries({ queryKey: ['worker-status'] })
+    await queryClient.invalidateQueries({ queryKey: ['jobs'] })
   }
 
   const approve = useMutation({
@@ -44,35 +44,39 @@ export function ApplicationsPage() {
     mutationFn: (id: string) => createAssistTask(id),
     onSuccess: (task) => {
       setAssistMsg(
-        `Assist task queued (${task.id}). On your Mac run:\ncd local-agent && npm run assist -- ${task.application_id}`,
+        `Assist queued (${task.id}). Watch Local agent — your Mac worker should pick it up. Or run: npm run assist -- ${task.application_id}`,
       )
       refresh()
     },
     onError: (err: Error) => setAssistMsg(err.message),
   })
-  const saveMem = useMutation({
-    mutationFn: () => saveAnswerMemory(memQ, memA),
-    onSuccess: async () => {
-      setMemQ('')
-      setMemA('')
-      await refresh()
-    },
-  })
 
   const list = apps.data ?? []
-  const active = list.filter((a) => a.status !== 'SUBMITTED_BY_USER' && a.status !== 'WITHDRAWN')
-  const submitted = list.filter((a) => a.status === 'SUBMITTED_BY_USER')
+  // Hide verify-shell DISCOVERED rows from main tracker
+  const realApps = list.filter((a) => a.status !== 'DISCOVERED')
+  const filtered = statusFilter
+    ? realApps.filter((a) => a.status === statusFilter)
+    : realApps
+  const active = filtered.filter(
+    (a) => a.status !== 'SUBMITTED_BY_USER' && a.status !== 'WITHDRAWN',
+  )
+  const submitted = filtered.filter((a) => a.status === 'SUBMITTED_BY_USER')
 
   return (
     <section className="space-y-6">
-      <div>
-        <h1 className="text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
-          Applications
-        </h1>
-        <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-          Prepare → Assist apply (local browser fills from profile/docs) → you handle login/CAPTCHA
-          → you submit. Manual answers are saved and reused next time.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
+            Applications
+          </h1>
+          <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
+            Everything you prepare or assist-apply lands here. Jobs list hides roles you already
+            marked submitted.
+          </p>
+        </div>
+        <Link to="/agent" className="btn-secondary">
+          Local agent activity
+        </Link>
       </div>
 
       {assistMsg && (
@@ -86,11 +90,11 @@ export function ApplicationsPage() {
         </p>
       )}
 
-      {!apps.isLoading && !list.length && (
+      {!apps.isLoading && !filtered.length && (
         <div className="panel p-6 text-sm text-[var(--ink-muted)]">
           No applications yet. Go to Jobs → Prepare application.
           <div className="mt-4">
-            <Link to="/jobs" className="btn-primary">
+            <Link to="/jobs?view=all" className="btn-primary">
               Go to Jobs
             </Link>
           </div>
@@ -133,43 +137,7 @@ export function ApplicationsPage() {
         </div>
       )}
 
-      <div className="panel space-y-3 p-5">
-        <h2 className="text-lg font-semibold">Answer memory (RAG)</h2>
-        <p className="text-sm text-[var(--ink-muted)]">
-          Answers you type during assist (or here) are stored and suggested on similar questions
-          later — backed by your profile and resume text too.
-        </p>
-        <label className="block text-sm">
-          Question
-          <input className="input mt-1" value={memQ} onChange={(e) => setMemQ(e.target.value)} />
-        </label>
-        <label className="block text-sm">
-          Answer
-          <textarea className="input mt-1 min-h-20" value={memA} onChange={(e) => setMemA(e.target.value)} />
-        </label>
-        <button
-          type="button"
-          className="btn-primary"
-          disabled={!memQ.trim() || !memA.trim() || saveMem.isPending}
-          onClick={() => saveMem.mutate()}
-        >
-          Save for future applications
-        </button>
-        <ul className="mt-3 max-h-64 space-y-2 overflow-y-auto text-sm">
-          {(memory.data ?? []).map((m) => (
-            <li key={m.id} className="rounded-lg bg-[var(--paper)] px-3 py-2">
-              <p className="font-medium">{m.question_raw}</p>
-              <p className="text-[var(--ink-muted)]">{m.answer}</p>
-              <p className="text-xs text-[var(--ink-muted)]">
-                used {m.times_used}× · {m.source}
-              </p>
-            </li>
-          ))}
-          {!memory.data?.length && (
-            <li className="text-[var(--ink-muted)]">No saved answers yet.</li>
-          )}
-        </ul>
-      </div>
+      <AnswerMemoryPanel />
     </section>
   )
 }
@@ -199,6 +167,12 @@ function AppCard({
   const listing = ensureExternalUrl(
     typeof payload.canonical_url === 'string' ? payload.canonical_url : null,
   )
+  const agentStage =
+    typeof payload.agent_stage === 'string'
+      ? payload.agent_stage
+      : typeof payload.agent_status === 'string'
+        ? String(payload.agent_status)
+        : ''
 
   return (
     <article className="panel p-5">
@@ -210,6 +184,7 @@ function AppCard({
           <p className="text-sm text-[var(--ink-muted)]">
             Status: <strong>{app.status}</strong>
             {payload.matched_role ? ` · ${payload.matched_role}` : ''}
+            {agentStage ? ` · agent: ${agentStage}` : ''}
           </p>
         </div>
         <ExternalListingLink href={listing} className="btn-secondary" />
@@ -218,7 +193,7 @@ function AppCard({
       <p className="mt-3 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
         {typeof payload.message === 'string' && payload.message
           ? payload.message
-          : 'Approve, then Assist apply on your Mac — or Open listing and apply yourself.'}
+          : 'Approve, then Assist apply — Local agent fills; you submit.'}
       </p>
 
       {!listing && (
@@ -257,7 +232,10 @@ function AppCard({
             I submitted on the company site
           </button>
         )}
-        <Link to="/jobs" className="btn-secondary">
+        <Link to="/agent" className="btn-secondary">
+          Watch agent
+        </Link>
+        <Link to="/jobs?view=all" className="btn-secondary">
           Find another job
         </Link>
       </div>

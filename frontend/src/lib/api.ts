@@ -132,7 +132,9 @@ export async function fetchJobs(
 ): Promise<Job[]> {
   const qs = new URLSearchParams()
   Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== '') qs.set(key, String(value))
+    if (value === undefined || value === '') return
+    if (value === false) return
+    qs.set(key, String(value))
   })
   const suffix = qs.toString() ? `?${qs}` : ''
   return json(await apiFetch(`/api/v1/jobs${suffix}`))
@@ -382,13 +384,14 @@ export async function crawlEmployers(payload: {
   updated: number
   errors: string[]
   message: string
+  verify_tasks_queued?: number
 }> {
   return json(
     await apiFetch('/api/v1/employers/crawl', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        batch_size: payload.batch_size ?? 20,
+        batch_size: payload.batch_size ?? 100,
         query: payload.query ?? 'analyst OR python OR developer OR business',
         region: payload.region ?? '',
         ats_type: payload.ats_type ?? '',
@@ -433,9 +436,17 @@ export type AnswerMemory = {
 export type AgentTask = {
   id: string
   application_id: string
+  task_type?: string
   status: string
   last_error: string
+  payload_json?: Record<string, unknown>
+  result_json?: Record<string, unknown>
   created_at: string
+  updated_at?: string
+}
+
+export async function fetchAgentTasks(): Promise<AgentTask[]> {
+  return json(await apiFetch('/api/v1/agent/tasks'))
 }
 
 export async function createAssistTask(applicationId: string): Promise<AgentTask> {
@@ -477,6 +488,23 @@ export async function suggestAnswer(question: string): Promise<{
   )
 }
 
+export type AgentActivity = {
+  id: string
+  task_type: string
+  status: string
+  status_label: string
+  action: string
+  title: string
+  company: string
+  url: string
+  application_id: string
+  worker_id: string | null
+  detail: string
+  result: Record<string, unknown>
+  updated_at: string | null
+  created_at: string | null
+}
+
 export type WorkerStatusSummary = {
   workers: {
     worker_id: string
@@ -489,6 +517,8 @@ export type WorkerStatusSummary = {
   any_online: boolean
   queued_tasks: number
   active_tasks: number
+  current?: AgentActivity | null
+  recent_activity?: AgentActivity[]
 }
 
 export async function fetchWorkerStatus(): Promise<WorkerStatusSummary> {
