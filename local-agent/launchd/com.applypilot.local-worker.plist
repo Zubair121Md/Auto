@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.applypilot.local-worker</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/zubairishaq/AUtomated jobs/local-agent/scripts/run-worker.sh</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/zubairishaq/AUtomated jobs/local-agent</string>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+
+  <key>StandardOutPath</key>
+  <string>/Users/zubairishaq/AUtomated jobs/local-agent/data/logs/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/zubairishaq/AUtomated jobs/local-agent/data/logs/launchd.err.log</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>HOME</key>
+    <string>/Users/zubairishaq</string>
+  </dict>
+</dict>
+</plist>

@@ -27,7 +27,8 @@ export function BrowserAgentStatus() {
         <div>
           <h2 className="font-semibold">Local browser agent</h2>
           <p className="mt-1 text-sm text-[var(--ink-muted)]">
-            Playwright on your Mac — assist apply + posting active checks.
+            Playwright on your Mac — assist apply + posting active checks. Must stay
+            running on this machine (LaunchAgent or Terminal).
           </p>
         </div>
         <span
@@ -72,26 +73,38 @@ export function BrowserAgentStatus() {
           </li>
         ))}
         {!workers.length && !status.isLoading && (
-          <li className="text-[var(--ink-muted)]">
-            No worker yet. On your Mac: <code className="text-xs">cd local-agent && npm run worker</code>
+          <li className="text-[var(--ink-muted)] space-y-1">
+            <p>No worker heartbeat yet. On this Mac run:</p>
+            <pre className="mt-1 overflow-x-auto rounded-lg bg-white p-2 text-[11px] leading-relaxed text-[var(--ink)]">
+{`cd "/Users/zubairishaq/AUtomated jobs/local-agent"
+npm run install:service`}
+            </pre>
+            <p className="text-xs">That installs a LaunchAgent so the worker restarts 24/7 while you are logged in.</p>
           </li>
         )}
       </ul>
 
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={verify.isPending}
-          onClick={() => verify.mutate()}
-        >
-          {verify.isPending ? 'Queuing…' : 'Queue posting checks'}
-        </button>
-        {verify.data && (
-          <p className="text-sm text-[var(--accent)]">
-            Queued {verify.data.length} Playwright verify task(s)
-          </p>
-        )}
+      <div className="mt-4 space-y-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={verify.isPending}
+            onClick={() => verify.mutate()}
+          >
+            {verify.isPending ? 'Queuing…' : 'Queue posting checks'}
+          </button>
+          {verify.data && (
+            <p className="text-sm text-[var(--accent)]">
+              Queued {verify.data.length} Playwright verify task(s)
+            </p>
+          )}
+        </div>
+        <p className="text-xs text-[var(--ink-muted)]">
+          <strong>Queue posting checks</strong> asks the API to enqueue jobs for your Mac
+          worker to open in Playwright and mark expired listings inactive. Needs the worker
+          Online first — it does nothing useful while Offline.
+        </p>
       </div>
     </div>
   )

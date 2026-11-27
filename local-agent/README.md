@@ -2,25 +2,32 @@
 
 Runs **on your Mac** with a visible Playwright browser. Sessions stay local.
 
-## Setup
+## Setup (correct folder)
+
+The agent is inside the repo — not on Desktop:
 
 ```bash
-cd local-agent
+cd "/Users/zubairishaq/AUtomated jobs/local-agent"
 npm install
 npm run install:browsers
 cp .env.example .env
-# set BACKEND_API_URL=http://127.0.0.1:8000  (or your Render URL)
+# set BACKEND_API_URL=https://auto-6myx.onrender.com
 ```
 
-## Worker (recommended)
+## 24/7 worker (recommended)
 
-Registers + heartbeats, then claims `assist_apply` and `verify_posting` tasks:
+Installs a macOS LaunchAgent that keeps the worker alive while you are logged in:
 
 ```bash
-npm run worker
+cd "/Users/zubairishaq/AUtomated jobs/local-agent"
+npm run install:service
 ```
 
-After an employer crawl, the API queues Playwright **verify_posting** tasks so this worker opens each listing and marks expired jobs inactive.
+Logs: `data/logs/worker.log`  
+Stop: `npm run uninstall:service`  
+One-off foreground: `npm run worker`
+
+After an employer crawl (or Dashboard → **Queue posting checks**), the API queues Playwright **verify_posting** tasks so this worker opens each listing and marks expired jobs inactive.
 
 ## Open a career page
 
