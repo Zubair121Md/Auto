@@ -98,6 +98,13 @@ def _run_employer_crawl() -> None:
                 query=settings.scheduler_default_query,
             )
         )
+        # Employer crawl already queues India verifies; keep a top-up pass
+        try:
+            from app.services import agent_service
+
+            agent_service.create_verify_tasks(db, limit=30)
+        except Exception:  # noqa: BLE001
+            pass
         _last_employer_run["status"] = "ok"
         _last_employer_run["detail"] = (
             f"boards={result['boards_crawled']} created={result['created']} "

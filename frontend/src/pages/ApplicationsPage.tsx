@@ -90,8 +90,8 @@ export function ApplicationsPage() {
             Applications
           </h1>
           <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-            Unapplied = in queue (prepare → approve → assist). Applied / near submit = local agent
-            filled the form and stopped before submit — open the form link to finish.
+            India only. After Local agent verifies a listing, it is auto-prepared and queued for
+            fill. Near submit = filled and paused — use Open form, confirm fields, submit yourself.
           </p>
         </div>
         <Link to="/agent" className="btn-secondary">
@@ -214,6 +214,13 @@ function AppCard({
         : null,
   )
   const stage = String(payload.agent_stage || '—')
+  const agentResult =
+    payload.agent_result && typeof payload.agent_result === 'object'
+      ? (payload.agent_result as Record<string, unknown>)
+      : {}
+  const filled = Array.isArray(agentResult.filled)
+    ? agentResult.filled.map(String)
+    : []
 
   return (
     <article className="panel p-5">
@@ -231,7 +238,7 @@ function AppCard({
         </div>
         {listing && mode === 'near_submit' ? (
           <a href={listing} target="_blank" rel="noreferrer" className="btn-primary">
-            Open form
+            Open form in browser
           </a>
         ) : (
           <ExternalListingLink href={listing} className="btn-secondary" />
@@ -243,6 +250,28 @@ function AppCard({
           ? payload.message
           : 'In queue for assist — local agent fills then stops before submit.'}
       </p>
+
+      {mode === 'near_submit' && listing && (
+        <p className="mt-2 text-sm">
+          Form URL:{' '}
+          <a className="text-[var(--accent)] underline break-all" href={listing} target="_blank" rel="noreferrer">
+            {listing}
+          </a>
+        </p>
+      )}
+
+      {!!filled.length && (
+        <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3">
+          <p className="text-sm font-semibold">What the local agent filled</p>
+          <ul className="mt-2 flex flex-wrap gap-1">
+            {filled.map((f) => (
+              <li key={f} className="rounded-full bg-white px-2.5 py-1 text-xs">
+                {f}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <ApplicationReviewPanel applicationId={app.id} defaultOpen={mode === 'near_submit'} />
 

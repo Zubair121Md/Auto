@@ -89,12 +89,11 @@ export function DashboardPage() {
           to="/applications"
         />
       </div>
-      {(stats.data?.verified_any ?? 0) > (stats.data?.jobs_total ?? 0) && (
-        <p className="text-sm text-[var(--ink-muted)]">
-          {stats.data?.verified_any} listings verified worldwide; {stats.data?.jobs_total} match
-          India/remote and show under Jobs. The rest are outside your India feed.
-        </p>
-      )}
+      <p className="text-sm text-[var(--ink-muted)]">
+        India-only pipeline: Pending agent check → Local agent verifies → Verified India jobs →
+        auto-queued for form fill → Applications (stop before submit). Worldwide-only listings stay
+        out of this feed.
+      </p>
 
       <div className="panel p-5 text-sm text-[var(--ink-muted)]">
         <p className="font-semibold text-[var(--ink)]">How to apply</p>

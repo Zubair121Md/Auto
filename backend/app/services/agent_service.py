@@ -438,6 +438,15 @@ def _task_activity_row(task: AgentTask) -> dict[str, Any]:
     detail = result.get("message") or result.get("reason") or task.last_error or ""
     if task.task_type == "verify_posting" and "active" in result:
         detail = f"{'Active' if result.get('active') else 'Expired/inactive'} — {result.get('reason') or ''}"
+    open_form = (
+        result.get("open_form_url")
+        or result.get("final_url")
+        or url
+        or ""
+    )
+    filled = result.get("filled") or []
+    if not isinstance(filled, list):
+        filled = []
     return {
         "id": str(task.id),
         "task_type": task.task_type,
@@ -447,6 +456,8 @@ def _task_activity_row(task: AgentTask) -> dict[str, Any]:
         "title": title,
         "company": company,
         "url": url,
+        "open_form_url": open_form,
+        "filled": filled,
         "application_id": str(task.application_id),
         "worker_id": task.worker_id,
         "detail": detail,
@@ -456,17 +467,27 @@ def _task_activity_row(task: AgentTask) -> dict[str, Any]:
     }
 
 
-def create_verify_tasks(db: Session, limit: int = 10) -> list[AgentTask]:
-    """Queue Playwright verify_posting tasks for recent active jobs."""
+def create_verify_tasks(db: Session, limit: int = 40) -> list[AgentTask]:
+    """Queue verify tasks for unverified India/remote jobs only (auto after crawl)."""
+    from app.utils.india_locations import location_is_india
+
     profile = get_or_create_profile(db)
-    jobs = (
+    verified = Job.qc_json.contains({"listing_verified": True})
+    candidates = (
         db.query(Job)
         .filter(Job.status == "active")
         .filter(~Job.canonical_url.ilike("%example.com%"))
-        .order_by(Job.last_seen_at.desc())
-        .limit(limit)
+        .filter(~verified)
+        .order_by(Job.match_score.desc().nullslast(), Job.last_seen_at.desc())
+        .limit(max(limit * 8, 80))
         .all()
     )
+    jobs = [
+        j
+        for j in candidates
+        if location_is_india(j.location or "", j.description_text or "")
+        or "remote" in (j.location or "").lower()
+    ][:limit]
     recent = (
         db.query(AgentTask)
         .filter(
@@ -526,6 +547,9 @@ def _ensure_shell_application(db: Session, profile_id, job: Job):
 
 
 def apply_verify_result(db: Session, task_id: UUID, result: dict[str, Any]) -> AgentTask:
+    from app.utils.india_locations import location_is_india
+    from app.services.application_service import prepare_application
+
     task = update_task(db, task_id, status="done", result=result)
     job_id = (task.payload_json or {}).get("job_id")
     if not job_id:
@@ -534,19 +558,35 @@ def apply_verify_result(db: Session, task_id: UUID, result: dict[str, Any]) -> A
     if not job:
         return task
     interpreted = interpret_playwright_result(result)
+    india_ok = location_is_india(
+        job.location or "", job.description_text or ""
+    ) or "remote" in (job.location or "").lower()
     job.qc_json = {
         **(job.qc_json or {}),
         "playwright_check": interpreted,
         "listing_verified": bool(interpreted.get("active")),
         "listing_verified_at": datetime.now(timezone.utc).isoformat(),
+        "india_eligible": bool(interpreted.get("active") and india_ok),
     }
-    if interpreted.get("active"):
-        # Only verified-active jobs appear in Jobs feed
+    if interpreted.get("active") and india_ok:
         if job.status == "expired":
             job.status = "active"
         job.portal_status = job.portal_status or "pending_review"
-    else:
-        job.status = "expired"
-        job.portal_status = "expired"
+        db.commit()
+        # Auto: appear in Jobs + Applications unapplied + Local agent apply queue
+        try:
+            app = prepare_application(db, job.id, notes="Auto-queued after India verify")
+            create_assist_task(db, app.id)
+        except Exception:  # noqa: BLE001
+            pass
+        db.refresh(task)
+        return task
+    if interpreted.get("active") and not india_ok:
+        # Verified but outside India feed — do not auto-apply
+        job.qc_json = {**(job.qc_json or {}), "listing_verified": True, "india_eligible": False}
+        db.commit()
+        return task
+    job.status = "expired"
+    job.portal_status = "expired"
     db.commit()
     return task

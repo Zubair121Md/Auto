@@ -500,6 +500,8 @@ export type AgentActivity = {
   title: string
   company: string
   url: string
+  open_form_url?: string
+  filled?: unknown[]
   application_id: string
   worker_id: string | null
   detail: string
@@ -530,10 +532,14 @@ export async function fetchWorkerStatus(): Promise<WorkerStatusSummary> {
   return json(await apiFetch('/api/v1/agent/workers/status'))
 }
 
-export async function queueVerifyBatch(limit = 8): Promise<AgentTask[]> {
+export async function queueVerifyBatch(limit = 40): Promise<AgentTask[]> {
   return json(
     await apiFetch(`/api/v1/agent/tasks/verify-batch?limit=${limit}`, { method: 'POST' }),
   )
+}
+
+export async function fetchPendingVerifyJobs(limit = 40): Promise<Job[]> {
+  return json(await apiFetch(`/api/v1/jobs/pending-verify?limit=${limit}`))
 }
 
 export async function queuePilotFill(): Promise<AgentTask> {

@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
+import { useEffect, useRef } from 'react'
 import {
   deleteAgentTask,
+  fetchPendingVerifyJobs,
   fetchWorkerStatus,
   queuePilotFill,
   queueVerifyBatch,
@@ -11,20 +13,29 @@ import type { AgentActivity } from '../lib/api'
 
 export function LocalAgentPage() {
   const queryClient = useQueryClient()
+  const autoQueued = useRef(false)
+
   const status = useQuery({
     queryKey: ['worker-status'],
     queryFn: fetchWorkerStatus,
     refetchInterval: 6_000,
+  })
+  const pending = useQuery({
+    queryKey: ['pending-verify'],
+    queryFn: () => fetchPendingVerifyJobs(30),
+    refetchInterval: 20_000,
   })
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['worker-status'] })
     await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
     await queryClient.invalidateQueries({ queryKey: ['applications'] })
+    await queryClient.invalidateQueries({ queryKey: ['pending-verify'] })
+    await queryClient.invalidateQueries({ queryKey: ['jobs'] })
   }
 
   const verify = useMutation({
-    mutationFn: () => queueVerifyBatch(20),
+    mutationFn: () => queueVerifyBatch(40),
     onSuccess: refresh,
   })
 
@@ -43,6 +54,18 @@ export function LocalAgentPage() {
     onSuccess: refresh,
   })
 
+  // Auto-queue India posting checks when worker is online and pending exist
+  useEffect(() => {
+    if (autoQueued.current) return
+    if (!status.data?.any_online) return
+    const pendingCount = status.data.queued_tasks ?? 0
+    const indiaPending = pending.data?.length ?? 0
+    if (indiaPending > 0 && pendingCount < 5 && !verify.isPending) {
+      autoQueued.current = true
+      verify.mutate()
+    }
+  }, [status.data, pending.data, verify])
+
   const data = status.data
   const online = data?.any_online
   const current = data?.current
@@ -55,13 +78,13 @@ export function LocalAgentPage() {
   return (
     <section className="space-y-6">
       <div>
-        <p className="text-sm font-medium text-[var(--accent)]">Runs on your Mac only</p>
+        <p className="text-sm font-medium text-[var(--accent)]">India only · Mac worker</p>
         <h1 className="mt-1 text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
           Local browser agent
         </h1>
         <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-          Posting checks run HTTP-first (fast). Stuck checks auto-reclaim after ~90s — or delete /
-          reclaim below.
+          Flow: crawl/discover → auto posting checks (India) → verified jobs appear in Jobs →
+          auto-queued for form fill → stop before submit with an Open form link.
         </p>
       </div>
 
@@ -69,39 +92,19 @@ export function LocalAgentPage() {
         <Metric label="Worker" value={online ? 'Online' : 'Offline'} tone={online ? 'ok' : 'muted'} />
         <Metric label="Check queue" value={String(checkQueue.length)} />
         <Metric label="Apply queue" value={String(applyQueue.length)} />
-        <Metric
-          label="Last seen"
-          value={
-            data?.workers?.[0]?.last_seen_at
-              ? new Date(data.workers[0].last_seen_at).toLocaleTimeString()
-              : '—'
-          }
-        />
+        <Metric label="India pending check" value={String(pending.data?.length ?? '—')} />
       </div>
 
       <div className="panel space-y-3 p-5">
         <h2 className="text-lg font-semibold">What it’s doing now</h2>
         {current ? (
-          <div className="rounded-xl bg-[var(--accent-soft)] px-4 py-3 text-sm text-[var(--accent)]">
-            <p className="font-semibold">
-              {current.action} · {current.status_label}
-            </p>
-            <p className="mt-1">
-              {current.title}
-              {current.company ? ` @ ${current.company}` : ''}
-            </p>
-            {current.detail && <p className="mt-1 opacity-90">{current.detail}</p>}
-            <button
-              type="button"
-              className="btn-secondary mt-3"
-              disabled={remove.isPending}
-              onClick={() => remove.mutate(current.id)}
-            >
-              Delete stuck task
-            </button>
-          </div>
+          <ActivityCard
+            row={current}
+            onDelete={() => remove.mutate(current.id)}
+            deleting={remove.isPending}
+          />
         ) : (
-          <p className="text-sm text-[var(--ink-muted)]">Idle — waiting for check or apply tasks.</p>
+          <p className="text-sm text-[var(--ink-muted)]">Idle — waiting for India check or apply tasks.</p>
         )}
 
         <div className="flex flex-wrap gap-2">
@@ -111,7 +114,7 @@ export function LocalAgentPage() {
             disabled={verify.isPending || !online}
             onClick={() => verify.mutate()}
           >
-            {verify.isPending ? 'Queuing…' : 'Queue posting checks'}
+            {verify.isPending ? 'Queuing…' : 'Queue India posting checks'}
           </button>
           <button
             type="button"
@@ -132,22 +135,37 @@ export function LocalAgentPage() {
           <Link to="/applications" className="btn-secondary">
             Applications
           </Link>
+          <Link to="/jobs?view=all" className="btn-secondary">
+            Verified Jobs
+          </Link>
         </div>
-        {reclaim.data && (
-          <p className="text-sm text-[var(--accent)]">Reclaimed {reclaim.data.reclaimed} task(s).</p>
-        )}
-        {status.isError && (
-          <p className="text-sm text-[var(--warn)]">
-            {(status.error as Error).message}. If you see max clients / CORS, wait ~20s — DB pool was
-            saturated; API is being hardened.
-          </p>
-        )}
       </div>
+
+      {(pending.data?.length ?? 0) > 0 && (
+        <div className="panel p-5">
+          <h2 className="text-lg font-semibold">
+            Pending India posting checks ({pending.data?.length})
+          </h2>
+          <p className="mt-1 text-sm text-[var(--ink-muted)]">
+            These are waiting for the worker. They auto-queue when the worker is Online.
+          </p>
+          <ul className="mt-3 max-h-56 space-y-2 overflow-y-auto text-sm">
+            {pending.data?.slice(0, 20).map((j) => (
+              <li key={j.id} className="rounded-lg bg-[var(--paper)] px-3 py-2">
+                <p className="font-medium">
+                  {j.job_title} @ {j.company_name}
+                </p>
+                <p className="text-xs text-[var(--ink-muted)]">{j.location}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <QueuePanel
           title="Queue — posting checks"
-          empty="No active checks. Click Queue posting checks."
+          empty="No active India checks. Crawl/discover auto-queues them when the worker is online."
           rows={checkQueue}
           activity={checkActivity}
           onDelete={(id) => remove.mutate(id)}
@@ -155,7 +173,7 @@ export function LocalAgentPage() {
         />
         <QueuePanel
           title="Queue — applications"
-          empty="No apply tasks. From Applications → Queue for local agent fill."
+          empty="No apply tasks yet. After India verify, fills are auto-queued here."
           rows={applyQueue}
           activity={applyActivity}
           onDelete={(id) => remove.mutate(id)}
@@ -187,46 +205,51 @@ function QueuePanel({
   return (
     <div className="panel p-5">
       <h2 className="text-lg font-semibold">{title}</h2>
-
       <h3 className="mt-3 text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
         Active / queued
       </h3>
       <ul className="mt-2 space-y-2">
         {rows.map((row) => (
-          <QueueRow key={row.id} row={row} onDelete={onDelete} deleting={deleting} />
+          <li key={row.id}>
+            <ActivityCard row={row} onDelete={() => onDelete(row.id)} deleting={deleting} />
+          </li>
         ))}
         {!rows.length && <li className="text-sm text-[var(--ink-muted)]">{empty}</li>}
       </ul>
-
       <h3 className="mt-4 text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
         Recent activity
       </h3>
       <ul className="mt-2 space-y-2">
         {recentExtra.map((row) => (
-          <QueueRow key={row.id} row={row} onDelete={onDelete} deleting={deleting} />
+          <li key={row.id}>
+            <ActivityCard row={row} onDelete={() => onDelete(row.id)} deleting={deleting} />
+          </li>
         ))}
-        {!recentExtra.length && !rows.length && (
+        {!recentExtra.length && (
           <li className="text-sm text-[var(--ink-muted)]">No recent activity.</li>
-        )}
-        {!recentExtra.length && !!rows.length && (
-          <li className="text-sm text-[var(--ink-muted)]">Live items are listed above.</li>
         )}
       </ul>
     </div>
   )
 }
 
-function QueueRow({
+function ActivityCard({
   row,
   onDelete,
   deleting,
 }: {
   row: AgentActivity
-  onDelete: (id: string) => void
+  onDelete: () => void
   deleting: boolean
 }) {
+  const formUrl = row.open_form_url || row.url
+  const filled = (row.filled || []).map(String).filter(Boolean)
+  const nearSubmit =
+    row.status === 'awaiting_approval' ||
+    row.status_label?.toLowerCase().includes('waiting for you')
+
   return (
-    <li className="rounded-lg bg-[var(--paper)] px-3 py-2 text-sm">
+    <div className="rounded-lg bg-[var(--paper)] px-3 py-3 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="font-medium">
@@ -247,12 +270,44 @@ function QueueRow({
           type="button"
           className="shrink-0 text-xs text-[var(--warn)] underline"
           disabled={deleting}
-          onClick={() => onDelete(row.id)}
+          onClick={onDelete}
         >
           Delete
         </button>
       </div>
-    </li>
+
+      {nearSubmit && formUrl && (
+        <a
+          href={formUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="btn-primary mt-3 inline-flex"
+        >
+          Open form in browser
+        </a>
+      )}
+      {nearSubmit && row.application_id && (
+        <Link to="/applications" className="btn-secondary mt-2 ml-2 inline-flex">
+          Review in Applications
+        </Link>
+      )}
+
+      {!!filled.length && (
+        <div className="mt-3">
+          <p className="text-xs font-semibold text-[var(--ink-muted)]">Filled fields</p>
+          <ul className="mt-1 flex flex-wrap gap-1">
+            {filled.slice(0, 12).map((f) => (
+              <li
+                key={f}
+                className="rounded-full bg-white px-2 py-0.5 text-[11px] text-[var(--ink)]"
+              >
+                {f}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   )
 }
 

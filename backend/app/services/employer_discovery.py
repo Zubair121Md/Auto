@@ -146,7 +146,7 @@ async def crawl_employer_batch(
         from app.services import agent_service
 
         verify_tasks = agent_service.create_verify_tasks(
-            db, limit=min(12, max(created + updated, 4))
+            db, limit=min(40, max(created + updated, 15))
         )
         verify_queued = len(verify_tasks)
     except Exception:  # noqa: BLE001

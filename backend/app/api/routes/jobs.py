@@ -67,6 +67,15 @@ def jobs_stats(db: Session = Depends(get_db)) -> dict:
     return job_service.job_stats(db)
 
 
+@router.get("/jobs/pending-verify", response_model=list[JobOut])
+def pending_verify_jobs(
+    limit: int = Query(default=40, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> list[JobOut]:
+    """India/remote jobs waiting for Local agent posting check — visible list."""
+    return job_service.list_pending_india_verify(db, limit=limit)
+
+
 @router.post("/jobs/cleanup-placeholders")
 def cleanup_placeholders(db: Session = Depends(get_db)) -> dict:
     """Remove example.com / about:blank test jobs so Open listing only hits real sites."""

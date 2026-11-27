@@ -268,13 +268,27 @@ async def discover_all(db: Session, payload: dict[str, Any] | None = None) -> di
             "count": len(result["jobs"]),
         }
 
+    verify_queued = 0
+    try:
+        from app.services import agent_service
+
+        verify_queued = len(
+            agent_service.create_verify_tasks(db, limit=min(40, max(created + updated, 20)))
+        )
+    except Exception:  # noqa: BLE001
+        verify_queued = 0
+
     return {
         "created": created,
         "updated": updated,
         "jobs": jobs,
         "per_source": per_source,
         "errors": errors,
-        "message": f"Discovery finished across {len(sources)} sources",
+        "verify_tasks_queued": verify_queued,
+        "message": (
+            f"Discovery finished across {len(sources)} sources"
+            + (f"; queued {verify_queued} India posting checks" if verify_queued else "")
+        ),
     }
 
 
@@ -357,7 +371,7 @@ def job_stats(db: Session) -> dict[str, Any]:
     )
     pending_verify = (
         db.query(Job)
-        .filter(Job.status != "expired", ~verified, not_placeholder)
+        .filter(Job.status != "expired", ~verified, not_placeholder, india_loc)
         .count()
     )
     verified_any = (
@@ -374,6 +388,27 @@ def job_stats(db: Session) -> dict[str, Any]:
         "pending_verify": pending_verify,
         "verified_any": verified_any,
     }
+
+
+def list_pending_india_verify(db: Session, *, limit: int = 40) -> list[Job]:
+    """India/remote jobs not yet agent-verified (for Local agent / dashboard)."""
+    verified = Job.qc_json.contains({"listing_verified": True})
+    india_loc = or_(
+        *[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS + ["remote"]]
+    )
+    return (
+        db.query(Job)
+        .filter(
+            Job.status != "expired",
+            ~verified,
+            india_loc,
+            ~Job.canonical_url.ilike("%example.com%"),
+            Job.canonical_url != "about:blank",
+        )
+        .order_by(Job.match_score.desc().nullslast(), Job.last_seen_at.desc())
+        .limit(limit)
+        .all()
+    )
 
 
 PLACEHOLDER_URL_FRAGMENTS = (
