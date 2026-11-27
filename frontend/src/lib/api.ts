@@ -9,6 +9,13 @@ export type HealthResponse = {
   require_user_approval_before_submit: boolean
 }
 
+/** Render API origin in production, empty in local (Vite proxy). */
+const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') || ''
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`
+}
+
 async function json<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const text = await response.text()
@@ -18,16 +25,18 @@ async function json<T>(response: Response): Promise<T> {
 }
 
 export async function fetchHealth(): Promise<HealthResponse> {
-  return json(await fetch('/health'))
+  return json(await fetch(apiUrl('/health')))
 }
 
 export async function fetchProfile(): Promise<Profile> {
-  return json(await fetch('/api/v1/profile'))
+  return json(await fetch(apiUrl('/api/v1/profile')))
 }
 
-export async function saveProfile(payload: Omit<Profile, 'id' | 'role_profiles' | 'created_at' | 'updated_at'>): Promise<Profile> {
+export async function saveProfile(
+  payload: Omit<Profile, 'id' | 'role_profiles' | 'created_at' | 'updated_at'>,
+): Promise<Profile> {
   return json(
-    await fetch('/api/v1/profile', {
+    await fetch(apiUrl('/api/v1/profile'), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -35,11 +44,13 @@ export async function saveProfile(payload: Omit<Profile, 'id' | 'role_profiles' 
   )
 }
 
-export async function saveRoleProfile(role: Partial<RoleProfile> & { name: string; slug: string }): Promise<RoleProfile> {
+export async function saveRoleProfile(
+  role: Partial<RoleProfile> & { name: string; slug: string },
+): Promise<RoleProfile> {
   const { id, ...body } = role
   const url = id ? `/api/v1/profile/roles/${id}` : '/api/v1/profile/roles'
   return json(
-    await fetch(url, {
+    await fetch(apiUrl(url), {
       method: id ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -48,7 +59,7 @@ export async function saveRoleProfile(role: Partial<RoleProfile> & { name: strin
 }
 
 export async function fetchResumes(): Promise<Resume[]> {
-  return json(await fetch('/api/v1/resumes'))
+  return json(await fetch(apiUrl('/api/v1/resumes')))
 }
 
 export async function uploadResume(input: {
@@ -64,12 +75,15 @@ export async function uploadResume(input: {
   if (input.role_slug) form.append('role_slug', input.role_slug)
   form.append('is_master', String(Boolean(input.is_master)))
   form.append('link_to_role', String(input.link_to_role ?? true))
-  return json(await fetch('/api/v1/resumes/upload', { method: 'POST', body: form }))
+  return json(await fetch(apiUrl('/api/v1/resumes/upload'), { method: 'POST', body: form }))
 }
 
-export async function checkLpa(roleProfileId: string, jobDescription: string): Promise<LpaCheckResult> {
+export async function checkLpa(
+  roleProfileId: string,
+  jobDescription: string,
+): Promise<LpaCheckResult> {
   return json(
-    await fetch('/api/v1/profile/lpa-check', {
+    await fetch(apiUrl('/api/v1/profile/lpa-check'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -81,20 +95,22 @@ export async function checkLpa(roleProfileId: string, jobDescription: string): P
 }
 
 export async function fetchIntegrations(): Promise<SourceIntegration[]> {
-  return json(await fetch('/api/v1/integrations'))
+  return json(await fetch(apiUrl('/api/v1/integrations')))
 }
 
-export async function fetchJobs(params: Record<string, string | number | undefined> = {}): Promise<Job[]> {
+export async function fetchJobs(
+  params: Record<string, string | number | undefined> = {},
+): Promise<Job[]> {
   const qs = new URLSearchParams()
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== '') qs.set(key, String(value))
   })
   const suffix = qs.toString() ? `?${qs}` : ''
-  return json(await fetch(`/api/v1/jobs${suffix}`))
+  return json(await fetch(apiUrl(`/api/v1/jobs${suffix}`)))
 }
 
 export async function fetchJob(id: string): Promise<Job> {
-  return json(await fetch(`/api/v1/jobs/${id}`))
+  return json(await fetch(apiUrl(`/api/v1/jobs/${id}`)))
 }
 
 export async function importJob(payload: {
@@ -105,7 +121,7 @@ export async function importJob(payload: {
   description_text?: string
 }): Promise<Job> {
   return json(
-    await fetch('/api/v1/jobs/import', {
+    await fetch(apiUrl('/api/v1/jobs/import'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -119,7 +135,7 @@ export async function searchRemoteJobs(payload: {
   limit?: number
 }): Promise<JobSearchResult> {
   return json(
-    await fetch('/api/v1/jobs/search', {
+    await fetch(apiUrl('/api/v1/jobs/search'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -135,7 +151,7 @@ export async function updateJobState(
   id: string,
   action: 'save' | 'dismiss' | 'interested' | 'match',
 ): Promise<Job> {
-  return json(await fetch(`/api/v1/jobs/${id}/${action}`, { method: 'POST' }))
+  return json(await fetch(apiUrl(`/api/v1/jobs/${id}/${action}`), { method: 'POST' }))
 }
 
 export type AppSettings = {
@@ -163,12 +179,14 @@ export type AppSettings = {
 }
 
 export async function fetchSettings(): Promise<AppSettings> {
-  return json(await fetch('/api/v1/settings'))
+  return json(await fetch(apiUrl('/api/v1/settings')))
 }
 
-export async function updateScheduler(interval_minutes: number): Promise<AppSettings['scheduler']> {
+export async function updateScheduler(
+  interval_minutes: number,
+): Promise<AppSettings['scheduler']> {
   return json(
-    await fetch('/api/v1/settings/scheduler', {
+    await fetch(apiUrl('/api/v1/settings/scheduler'), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ interval_minutes }),

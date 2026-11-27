@@ -95,19 +95,22 @@ The Docker CMD already runs `alembic upgrade head` then starts uvicorn.
 
 ---
 
-## Frontend on Render (optional second service)
+## Frontend on Vercel (done: https://auto-lovat-gamma.vercel.app)
 
-**Option 1 — Static Site (simplest after adding API base URL)**  
-Or keep frontend on **Vercel**.
+Connect the UI to the Render API:
 
-For a quick Render Static Site:
-
-1. **New → Static Site** from same repo
-2. Root directory: `frontend`
-3. Build: `npm install && npm run build`
-4. Publish: `dist`
-
-You will also need the frontend to call the Render API URL (proxy or `VITE_API_BASE`). If you want, after the API is live send me the Render API URL and I’ll wire that.
+1. Copy your Render service URL (Dashboard → service → **URL**), e.g. `https://something.onrender.com`
+2. On **Vercel** → Project → Settings → Environment Variables:
+   ```text
+   VITE_API_BASE=https://YOUR-RENDER-SERVICE.onrender.com
+   ```
+3. Redeploy the Vercel project (Build must rebuild so Vite inlines the var).
+4. On **Render** → Environment, set:
+   ```text
+   APP_CORS_ORIGINS=https://auto-lovat-gamma.vercel.app,http://localhost:5173
+   ```
+5. Restart / redeploy the Render service.
+6. Open https://auto-lovat-gamma.vercel.app — Dashboard should show system status connected.
 
 ---
 
