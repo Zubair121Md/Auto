@@ -166,6 +166,59 @@ async def crawl_employer_batch(
     }
 
 
+async def crawl_employer_continuous(
+    db: Session,
+    *,
+    batch_size: int = 100,
+    max_boards: int = 500,
+    query: str = "",
+    region: Optional[str] = None,
+    ats_type: Optional[str] = None,
+) -> dict[str, Any]:
+    """Run crawl batches back-to-back until max_boards or a batch returns empty."""
+    total_boards = 0
+    total_created = 0
+    total_updated = 0
+    total_verify = 0
+    all_errors: list[str] = []
+    batches = 0
+    while total_boards < max_boards:
+        remaining = max_boards - total_boards
+        size = min(batch_size, remaining)
+        result = await crawl_employer_batch(
+            db,
+            batch_size=size,
+            query=query,
+            region=region,
+            ats_type=ats_type,
+        )
+        batches += 1
+        crawled = int(result.get("boards_crawled") or 0)
+        if crawled == 0:
+            break
+        total_boards += crawled
+        total_created += int(result.get("created") or 0)
+        total_updated += int(result.get("updated") or 0)
+        total_verify += int(result.get("verify_tasks_queued") or 0)
+        all_errors.extend(result.get("errors") or [])
+        # Avoid hammering free Render with one endless request
+        if batches >= 20:
+            break
+    return {
+        "boards_crawled": total_boards,
+        "created": total_created,
+        "updated": total_updated,
+        "errors": all_errors[:40],
+        "batches": batches,
+        "verify_tasks_queued": total_verify,
+        "continuous": True,
+        "message": (
+            f"Continuous crawl: {total_boards} boards across {batches} batches"
+            + (f"; queued {total_verify} Playwright verify tasks" if total_verify else "")
+        ),
+    }
+
+
 async def _fetch_board(
     board: EmployerBoard, *, query: str, limit: int
 ) -> list[dict]:

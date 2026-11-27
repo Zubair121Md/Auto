@@ -41,6 +41,15 @@ def list_employers(
 async def crawl_employers(
     payload: EmployerCrawlRequest, db: Session = Depends(get_db)
 ) -> dict:
+    if payload.continuous:
+        return await employer_discovery.crawl_employer_continuous(
+            db,
+            batch_size=payload.batch_size,
+            max_boards=payload.max_boards,
+            query=payload.query,
+            region=payload.region or None,
+            ats_type=payload.ats_type or None,
+        )
     return await employer_discovery.crawl_employer_batch(
         db,
         batch_size=payload.batch_size,

@@ -29,6 +29,9 @@ class EmployerCrawlRequest(BaseModel):
     query: str = "analyst OR python OR developer OR business"
     region: str = ""
     ats_type: str = ""
+    # Keep crawling back-to-back until max_boards or boards run dry
+    continuous: bool = False
+    max_boards: int = Field(default=500, ge=1, le=2000)
 
 
 class PortalDecisionRequest(BaseModel):

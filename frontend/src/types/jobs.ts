@@ -23,6 +23,7 @@ export type Job = {
   match_score: number | null
   match_explanation: string | null
   first_seen_at: string
+  posted_at?: string | null
   portal_status?: string
   extracted_json?: Record<string, unknown>
   qc_json?: Record<string, unknown>

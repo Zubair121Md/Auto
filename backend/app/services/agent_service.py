@@ -250,9 +250,19 @@ def update_task(
                 or (app.prepared_payload_json or {}).get("canonical_url")
             )
             prev_stage = (app.prepared_payload_json or {}).get("agent_stage")
-            if status == "awaiting_approval":
+            filled_list = (result or {}).get("filled") if isinstance(result, dict) else None
+            if filled_list is None:
+                filled_list = (task.result_json or {}).get("filled") or []
+            if not isinstance(filled_list, list):
+                filled_list = []
+            really_filled = len(filled_list) > 0
+
+            if status == "awaiting_approval" and really_filled:
                 app.status = "READY_TO_APPLY"
                 stage = "AWAITING_YOUR_SUBMIT"
+            elif status == "awaiting_approval" and not really_filled:
+                # Worker should send needs_user, but guard against false "Filled"
+                stage = "NEEDS_USER"
             elif status == "running":
                 stage = "BROWSER_OPENED"
             elif status == "needs_user":
@@ -263,26 +273,41 @@ def update_task(
                 stage = "FAILED"
             else:
                 stage = prev_stage or status
+            msg = (app.prepared_payload_json or {}).get("message")
+            if status == "awaiting_approval" and really_filled:
+                msg = (
+                    "Local agent filled the form and stopped before submit. "
+                    "Open the form, review, submit yourself, then mark submitted here."
+                )
+            elif status == "needs_user" or (status == "awaiting_approval" and not really_filled):
+                msg = (
+                    (result or {}).get("message")
+                    if isinstance(result, dict)
+                    else None
+                ) or (
+                    "Form was not filled (likely still on the job description). "
+                    "Open the listing, click Apply, then re-queue assist."
+                )
             app.prepared_payload_json = {
                 **(app.prepared_payload_json or {}),
                 "agent_stage": stage,
                 "agent_task_id": str(task.id),
-                "agent_status": status,
+                "agent_status": status if really_filled or status != "awaiting_approval" else "needs_user",
                 "agent_result": result or task.result_json,
                 "open_form_url": form_url,
-                "message": (
-                    "Local agent filled the form and stopped before submit. "
-                    "Open the form, review, submit yourself, then mark submitted here."
-                    if status in {"awaiting_approval", "done"}
-                    and stage == "AWAITING_YOUR_SUBMIT"
-                    else (app.prepared_payload_json or {}).get("message")
-                ),
+                "message": msg,
             }
-            if status == "awaiting_approval":
+            if status == "awaiting_approval" and really_filled:
                 app.notes = (
                     (app.notes or "")
                     + ("\n" if app.notes else "")
                     + "Local agent filled fields — open form link to finish submit."
+                ).strip()
+            elif status == "needs_user" or (status == "awaiting_approval" and not really_filled):
+                app.notes = (
+                    (app.notes or "")
+                    + ("\n" if app.notes else "")
+                    + "Assist did not fill fields — open listing and click Apply yourself."
                 ).strip()
 
     db.commit()
@@ -423,15 +448,30 @@ def _task_activity_row(task: AgentTask) -> dict[str, Any]:
         "verify_posting": "Checking if posting is still active",
         "assist_apply": "Assisting apply (fill form, pause before submit)",
     }.get(task.task_type, task.task_type)
-    status_label = {
-        "queued": "Queued",
-        "claimed": "Claimed by worker",
-        "running": "Running in browser",
-        "needs_user": "Needs you (login/CAPTCHA)",
-        "awaiting_approval": "Filled — waiting for you to submit",
-        "done": "Done",
-        "failed": "Failed",
-    }.get(task.status, task.status)
+    filled = result.get("filled") or []
+    if not isinstance(filled, list):
+        filled = []
+    really_filled = len(filled) > 0
+    if task.status == "running" and task.task_type == "assist_apply":
+        status_label = "Opening apply form & filling…"
+    elif task.status == "awaiting_approval" and really_filled:
+        status_label = "Filled — waiting for you to submit"
+    elif task.status == "awaiting_approval" and not really_filled:
+        status_label = "Not filled — open listing & click Apply"
+    elif task.status == "needs_user":
+        status_label = (
+            "Not filled — needs you (Apply / login)"
+            if task.task_type == "assist_apply" and not really_filled
+            else "Needs you (login/CAPTCHA)"
+        )
+    else:
+        status_label = {
+            "queued": "Queued",
+            "claimed": "Claimed by worker",
+            "running": "Running in browser",
+            "done": "Done",
+            "failed": "Failed",
+        }.get(task.status, task.status)
     detail = result.get("message") or result.get("reason") or task.last_error or ""
     if task.task_type == "verify_posting" and "active" in result:
         detail = f"{'Active' if result.get('active') else 'Expired/inactive'} — {result.get('reason') or ''}"
@@ -444,9 +484,6 @@ def _task_activity_row(task: AgentTask) -> dict[str, Any]:
         or payload.get("canonical_url")
         or ""
     )
-    filled = result.get("filled") or []
-    if not isinstance(filled, list):
-        filled = []
     return {
         "id": str(task.id),
         "task_type": task.task_type,

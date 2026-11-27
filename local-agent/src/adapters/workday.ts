@@ -1,5 +1,6 @@
 import type { AtsAdapter } from "./types.js";
 import { fillMapped } from "./generic.js";
+import { openApplyFormAndWait } from "./applyForm.js";
 
 /**
  * Workday apply assist (best-effort).
@@ -12,15 +13,7 @@ export const workdayAdapter: AtsAdapter = {
     /workday\.com/i.test(url) ||
     /wd\d+\.myworkdayjobs/i.test(url),
   async openApplyForm(page) {
-    const apply = page
-      .locator(
-        'a:has-text("Apply"), button:has-text("Apply"), button:has-text("Apply Manually"), a:has-text("Apply Manually")'
-      )
-      .first();
-    if ((await apply.count()) > 0) {
-      await apply.click({ timeout: 8000 }).catch(() => undefined);
-      await page.waitForTimeout(1200);
-    }
+    await openApplyFormAndWait(page);
   },
   async fill(page, packet) {
     const result = await fillMapped(page, packet, "workday");

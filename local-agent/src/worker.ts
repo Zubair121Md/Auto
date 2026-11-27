@@ -6,6 +6,7 @@
  */
 import { api, type AgentTask } from "./api/backendClient.js";
 import { getAdapter } from "./adapters/index.js";
+import { pageLooksLikeApplyForm } from "./adapters/applyForm.js";
 import { launchBrowser, launchVerifyBrowser, openUrl } from "./browser/browserManager.js";
 import { handleOpenQuestions } from "./form/formFiller.js";
 import { verifyPostingActive, verifyPostingHttp } from "./verify/verifyPosting.js";
@@ -60,28 +61,62 @@ async function processAssist(task: AgentTask) {
   const adapter = getAdapter(url);
   console.log(`ATS adapter: ${adapter.kind}`);
 
-  const { context, page } = await launchBrowser();
+  // Always headed for assist — HEADLESS=true must not hide the apply form.
+  const { context, page } = await launchBrowser({ headless: false });
   try {
     await openUrl(page, url);
     if (adapter.openApplyForm) await adapter.openApplyForm(page);
-    const fill = await adapter.fill(page, packet as never);
+
+    const onForm = await pageLooksLikeApplyForm(page);
+    console.log(`On apply form: ${onForm} · url=${page.url()}`);
+
+    const fill = onForm
+      ? await adapter.fill(page, packet as never)
+      : { ats: adapter.kind, filled: [] as string[], notes: ["Still on job description — Apply form not opened"] };
+
     console.log("Filled:", fill.filled);
     if (fill.notes.length) console.log("Notes:", fill.notes);
 
-    const report = await handleOpenQuestions(page, packet as never);
-    await api.updateTask(task.id, {
-      status: "awaiting_approval",
-      result: {
-        ats: adapter.kind,
-        filled: [...fill.filled, ...report.filled],
-        manualAnswers: report.manualAnswers,
-        notes: fill.notes,
-        final_url: page.url(),
-        open_form_url: page.url(),
-        message: "Paused before submit — open form URL in Applications to finish.",
-      },
-    });
-    console.log("*** STOPPED BEFORE SUBMIT — close the browser when done ***");
+    const report = onForm
+      ? await handleOpenQuestions(page, packet as never)
+      : { filled: [] as string[], manualAnswers: [] as string[] };
+
+    const allFilled = [...fill.filled, ...report.filled];
+    const finalUrl = page.url();
+
+    if (allFilled.length === 0) {
+      await api.updateTask(task.id, {
+        status: "needs_user",
+        result: {
+          ats: adapter.kind,
+          filled: [],
+          notes: fill.notes,
+          final_url: finalUrl,
+          open_form_url: finalUrl,
+          form_opened: onForm,
+          message:
+            "Not filled — still on the job page or no inputs found. Click Apply yourself in the open browser (or Open listing), then re-queue assist from Applications.",
+        },
+        error: "no_fields_filled",
+      });
+      console.log("*** NO FIELDS FILLED — browser left open for you ***");
+    } else {
+      await api.updateTask(task.id, {
+        status: "awaiting_approval",
+        result: {
+          ats: adapter.kind,
+          filled: allFilled,
+          manualAnswers: report.manualAnswers,
+          notes: fill.notes,
+          final_url: finalUrl,
+          open_form_url: finalUrl,
+          form_opened: true,
+          message: "Paused before submit — open form URL in Applications to finish.",
+        },
+      });
+      console.log("*** STOPPED BEFORE SUBMIT — close the browser when done ***");
+    }
+
     await new Promise<void>((resolve) => context.on("close", () => resolve()));
     await api.updateTask(task.id, { status: "done" });
   } catch (err) {
@@ -132,6 +167,7 @@ async function main() {
   console.log("ApplyPilot local worker (parallel)");
   console.log(`API: ${process.env.BACKEND_API_URL || "http://127.0.0.1:8000"}`);
   console.log(`Worker id: ${workerId} · verify parallel=${VERIFY_PARALLEL}`);
+  console.log("Assist opens a visible browser (headed) even if HEADLESS=true in .env");
   await api.registerWorker(workerId, process.platform);
   console.log("Registered. Verify + assist loops running together.\n");
 

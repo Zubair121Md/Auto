@@ -84,7 +84,7 @@ export function ApplicationWorkspacePage() {
         <div className="flex flex-wrap gap-2">
           {formUrl && (
             <a href={formUrl} target="_blank" rel="noreferrer" className="btn-primary">
-              Open company form
+              {filled.length ? 'Open company form' : 'Open listing (click Apply)'}
             </a>
           )}
           <Link to="/agent" className="btn-secondary">
@@ -94,9 +94,11 @@ export function ApplicationWorkspacePage() {
       </div>
 
       <p className="panel px-4 py-3 text-sm text-[var(--ink-muted)]">
-        This page mirrors what the local agent is filling. ATS sites often block embeds, so use{' '}
-        <strong>Open company form</strong> for the live page, and confirm fields/answers below
-        before you submit.
+        {filled.length
+          ? 'Local agent filled fields and paused before submit. Open the company form, review, then submit yourself.'
+          : typeof payload.message === 'string' && payload.message
+            ? payload.message
+            : 'If assist shows “Filled” but nothing appears here, it likely stopped on the job description. Open the listing, click Apply, then re-queue Run local assist.'}
       </p>
 
       {formUrl && (

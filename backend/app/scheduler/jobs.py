@@ -92,9 +92,10 @@ def _run_employer_crawl() -> None:
     db = SessionLocal()
     try:
         result = asyncio.run(
-            employer_discovery.crawl_employer_batch(
+            employer_discovery.crawl_employer_continuous(
                 db,
                 batch_size=100,
+                max_boards=500,
                 query=settings.scheduler_default_query,
             )
         )

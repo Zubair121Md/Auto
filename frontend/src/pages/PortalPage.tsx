@@ -34,9 +34,11 @@ export function PortalPage() {
 
   const sync = useMutation({ mutationFn: syncEmployers, onSuccess: refresh })
   const crawl = useMutation({
-    mutationFn: (batch_size: number) =>
+    mutationFn: (opts: { batch_size: number; continuous?: boolean; max_boards?: number }) =>
       crawlEmployers({
-        batch_size,
+        batch_size: opts.batch_size,
+        continuous: opts.continuous,
+        max_boards: opts.max_boards,
         query: 'analyst OR business analyst OR python OR developer',
       }),
     onSuccess: refresh,
@@ -87,7 +89,7 @@ export function PortalPage() {
           type="button"
           className="btn-secondary"
           disabled={crawl.isPending}
-          onClick={() => crawl.mutate(100)}
+          onClick={() => crawl.mutate({ batch_size: 100 })}
         >
           {crawl.isPending ? 'Crawling…' : 'Crawl next 100'}
         </button>
@@ -95,21 +97,21 @@ export function PortalPage() {
           type="button"
           className="btn-primary"
           disabled={crawl.isPending}
-          onClick={() => crawl.mutate(500)}
+          onClick={() => crawl.mutate({ batch_size: 100, continuous: true, max_boards: 500 })}
         >
-          {crawl.isPending ? 'Crawling boards…' : 'Crawl up to 500 employers'}
+          {crawl.isPending ? 'Crawling continuously…' : 'Crawl up to 500 employers (continuous)'}
         </button>
       </div>
       <p className="text-xs text-[var(--ink-muted)]">
-        Large crawls rotate never-crawled boards first. Prefer 500 once, not many tiny batches of
-        20. Free Render may time out on huge runs — re-click if needed; progress is saved per board.
+        Continuous crawl runs batches back-to-back until 500 boards or none left. Never-crawled
+        boards first. If Render times out mid-run, click again — progress is saved per board.
       </p>
       {crawl.data && (
         <p className="rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
           {crawl.data.message}: +{crawl.data.created} new, {crawl.data.updated} updated
           {crawl.data.errors?.length ? ` · ${crawl.data.errors.length} board errors` : ''}
-          {(crawl.data as { verify_tasks_queued?: number }).verify_tasks_queued
-            ? ` · ${(crawl.data as { verify_tasks_queued?: number }).verify_tasks_queued} Playwright checks queued`
+          {crawl.data.verify_tasks_queued
+            ? ` · ${crawl.data.verify_tasks_queued} Playwright checks queued`
             : ''}
         </p>
       )}

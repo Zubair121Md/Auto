@@ -1,23 +1,24 @@
 import type { AtsAdapter } from "./types.js";
 import { fillMapped } from "./generic.js";
+import { openApplyFormAndWait, pageLooksLikeApplyForm } from "./applyForm.js";
 
 export const greenhouseAdapter: AtsAdapter = {
   kind: "greenhouse",
   match: (url) =>
     /greenhouse\.io/i.test(url) || /boards\.greenhouse/i.test(url) || /grnh\.se/i.test(url),
   async openApplyForm(page) {
-    const apply = page
-      .locator(
-        'a:has-text("Apply"), button:has-text("Apply"), a:has-text("Apply for this job"), button:has-text("Apply for this job")'
-      )
-      .first();
-    if ((await apply.count()) > 0) {
-      await apply.click({ timeout: 5000 }).catch(() => undefined);
-      await page.waitForTimeout(800);
+    let ok = await openApplyFormAndWait(page);
+    if (!ok) {
+      const base = page.url().split("#")[0];
+      if (/greenhouse|grnh\.se/i.test(base)) {
+        await page.goto(`${base}#app`, { waitUntil: "domcontentloaded" }).catch(() => undefined);
+        await page.waitForTimeout(1000);
+        ok = await pageLooksLikeApplyForm(page);
+        if (!ok) await openApplyFormAndWait(page);
+      }
     }
   },
   async fill(page, packet) {
-    // Greenhouse often uses first_name / last_name / email / phone
     return fillMapped(page, packet, "greenhouse");
   },
 };

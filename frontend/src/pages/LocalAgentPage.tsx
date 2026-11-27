@@ -246,8 +246,14 @@ function ActivityCard({
   const filled = (row.filled || []).map(String).filter(Boolean)
   const isApply = row.task_type === 'assist_apply'
   const nearSubmit =
-    row.status === 'awaiting_approval' ||
-    row.status_label?.toLowerCase().includes('waiting for you')
+    (row.status === 'awaiting_approval' ||
+      row.status_label?.toLowerCase().includes('waiting for you')) &&
+    filled.length > 0
+  const notFilled =
+    isApply &&
+    (row.status === 'needs_user' ||
+      row.status_label?.toLowerCase().includes('not filled') ||
+      (row.status === 'awaiting_approval' && filled.length === 0))
 
   return (
     <div className="rounded-lg bg-[var(--paper)] px-3 py-3 text-sm">
@@ -295,7 +301,11 @@ function ActivityCard({
         )}
         {formUrl && (
           <a href={formUrl} target="_blank" rel="noreferrer" className="btn-secondary">
-            {nearSubmit ? 'Open form (where it stopped)' : 'Open listing'}
+            {nearSubmit
+              ? 'Open form (where it stopped)'
+              : notFilled
+                ? 'Open listing (click Apply yourself)'
+                : 'Open listing'}
           </a>
         )}
       </div>

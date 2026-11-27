@@ -99,14 +99,22 @@ export function JobsPage() {
     },
   })
 
+  const [preparingId, setPreparingId] = useState<string | null>(null)
   const prepareMutation = useMutation({
-    mutationFn: (id: string) => prepareApplication(id),
+    mutationFn: (id: string) => {
+      setPreparingId(id)
+      return prepareApplication(id)
+    },
     onSuccess: async () => {
       setMessage('Application prepared — review it under Applications.')
+      setPreparingId(null)
       await queryClient.invalidateQueries({ queryKey: ['applications'] })
       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
     },
-    onError: (err: Error) => setMessage(err.message),
+    onError: (err: Error) => {
+      setPreparingId(null)
+      setMessage(err.message)
+    },
   })
 
   const toggleCity = (key: string) => {
@@ -305,7 +313,7 @@ export function JobsPage() {
             job={job}
             onState={(action) => stateMutation.mutate({ id: job.id, action })}
             onPrepare={() => prepareMutation.mutate(job.id)}
-            preparing={prepareMutation.isPending}
+            preparing={preparingId === job.id}
           />
         ))}
         {jobsQuery.isError && (
@@ -323,6 +331,15 @@ export function JobsPage() {
   )
 }
 
+function formatPosted(job: Job): string | null {
+  const raw = job.posted_at || job.first_seen_at
+  if (!raw) return null
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return null
+  const label = job.posted_at ? 'Posted' : 'First seen'
+  return `${label} ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`
+}
+
 function JobCard({
   job,
   onState,
@@ -334,6 +351,7 @@ function JobCard({
   onPrepare: () => void
   preparing: boolean
 }) {
+  const posted = formatPosted(job)
   return (
     <article className="panel p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -354,6 +372,7 @@ function JobCard({
         <Pill>
           LPA: {job.lpa_min ?? '—'}–{job.lpa_max ?? '—'} ({job.lpa_fit_status ?? 'unknown'})
         </Pill>
+        {posted && <Pill>{posted}</Pill>}
         <Pill>{job.user_state}</Pill>
         <ExternalListingLink
           href={job.canonical_url}
@@ -365,7 +384,7 @@ function JobCard({
       </p>
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className="btn-primary" disabled={preparing} onClick={onPrepare}>
-          Prepare application
+          {preparing ? 'Preparing…' : 'Prepare application'}
         </button>
         <button type="button" className="btn-secondary" onClick={() => onState('interested')}>
           Interested

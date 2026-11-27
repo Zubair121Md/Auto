@@ -8,17 +8,26 @@ export type LaunchedBrowser = {
   browser?: Browser;
 };
 
+export type LaunchOpts = {
+  /** Assist must be visible so you can finish submit. Defaults to false (headed). */
+  headless?: boolean;
+};
+
 /**
- * Visible Chromium with a local persistent profile.
+ * Chromium with a local persistent profile.
+ * Assist always opens headed unless you force headless:true (not recommended).
  * Sessions stay on this machine — never sent to Render.
  */
-export async function launchBrowser(): Promise<LaunchedBrowser> {
+export async function launchBrowser(opts: LaunchOpts = {}): Promise<LaunchedBrowser> {
   const profilePath = path.resolve(
     process.env.BROWSER_PROFILE_PATH ?? "./data/browser-profile"
   );
 
+  // Never trust HEADLESS=true for form fill — that causes "Running" with zero fills.
+  const headless = opts.headless === true;
+
   const context = await chromium.launchPersistentContext(profilePath, {
-    headless: process.env.HEADLESS === "true",
+    headless,
     viewport: { width: 1440, height: 900 },
     acceptDownloads: true,
   });

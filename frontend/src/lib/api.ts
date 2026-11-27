@@ -381,6 +381,8 @@ export async function crawlEmployers(payload: {
   query?: string
   region?: string
   ats_type?: string
+  continuous?: boolean
+  max_boards?: number
 } = {}): Promise<{
   boards_crawled: number
   created: number
@@ -388,6 +390,8 @@ export async function crawlEmployers(payload: {
   errors: string[]
   message: string
   verify_tasks_queued?: number
+  batches?: number
+  continuous?: boolean
 }> {
   return json(
     await apiFetch('/api/v1/employers/crawl', {
@@ -398,6 +402,8 @@ export async function crawlEmployers(payload: {
         query: payload.query ?? 'analyst OR python OR developer OR business',
         region: payload.region ?? '',
         ats_type: payload.ats_type ?? '',
+        continuous: payload.continuous ?? false,
+        max_boards: payload.max_boards ?? 500,
       }),
     }),
   )

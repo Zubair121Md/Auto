@@ -39,6 +39,10 @@ async function fillMapped(page: Page, packet: ApplyPacket, ats: FillResult["ats"
 export const genericAdapter: AtsAdapter = {
   kind: "generic",
   match: () => true,
+  async openApplyForm(page) {
+    const { openApplyFormAndWait } = await import("./applyForm.js");
+    await openApplyFormAndWait(page);
+  },
   async fill(page, packet) {
     return fillMapped(page, packet, "generic");
   },
