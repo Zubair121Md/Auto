@@ -1,51 +1,73 @@
 import type { Page } from "playwright";
 
-/** True when page looks like an application form (not just the JD). */
-export async function pageLooksLikeApplyForm(page: Page): Promise<boolean> {
-  const count = await page
-    .locator(
-      [
-        'form input[type="email"]',
-        'form input[name*="email" i]',
-        'input[autocomplete="email"]',
-        'input[placeholder*="email" i]',
-        "#first_name",
-        'input[name="first_name"]',
-        'input[name="firstName"]',
-        'input[name="_systemfield_name"]',
-        'textarea:visible',
-        '[data-testid*="email" i]',
-        'input[type="tel"]:visible',
-      ].join(", ")
-    )
-    .count()
-    .catch(() => 0);
-  return count > 0;
+const NAME_INPUT =
+  '#first_name, input[name="first_name"], input[name="firstName"], input[name="_systemfield_name"], input[autocomplete="given-name"], input[autocomplete="name"]';
+const EMAIL_INPUT =
+  'input[type="email"], input[name="email"], input[name="Email"], input[autocomplete="email"]';
+const APPLY_NAME =
+  /^(apply(\s+for\s+(this\s+)?(job|role|position))?|apply\s+now|apply\s+manually)$/i;
+
+function isListingUrl(url: string): boolean {
+  const u = url.toLowerCase();
+  if (/\/application\b|\/apply\/?#|#app\b|\/embed\/job_app/i.test(u)) return false;
+  // Stripe / company career listing pages (not the form yet)
+  if (/stripe\.com\/(jobs|careers)/i.test(u)) return true;
+  if (/boards\.greenhouse\.io\/[^/]+\/jobs\/\d+/i.test(u) && !/#app/i.test(u)) return true;
+  if (/jobs\.ashbyhq\.com\/[^/]+\/[0-9a-f-]{8,}/i.test(u) && !/\/application/i.test(u))
+    return true;
+  if (/jobs\.lever\.co\/[^/]+\/[^/]+\/?$/i.test(u) && !/\/apply/i.test(u)) return true;
+  return /\/jobs?\/|\/careers?\/|\/listing\//i.test(u);
 }
 
-const APPLY_NAME = /apply(\s+(for\s+(this\s+)?(job|role|position)|now|manually))?/i;
+/** True only when this looks like a real application form (not JD search / newsletter). */
+export async function pageLooksLikeApplyForm(page: Page): Promise<boolean> {
+  if (page.isClosed()) return false;
+  const url = page.url();
+  if (isListingUrl(url)) {
+    // On a listing URL, require strong name+email signals inside an apply form
+    const names = await page.locator(NAME_INPUT).count().catch(() => 0);
+    const emails = await page.locator(EMAIL_INPUT).count().catch(() => 0);
+    return names > 0 && emails > 0;
+  }
+  const names = await page.locator(NAME_INPUT).count().catch(() => 0);
+  if (names > 0) return true;
+  // Ashby / Greenhouse application routes often have email first
+  if (/\/application\b|#app\b|\/apply/i.test(url)) {
+    const emails = await page.locator(EMAIL_INPUT).count().catch(() => 0);
+    return emails > 0;
+  }
+  // Name+email together (avoid footer newsletter email-only)
+  const emails = await page.locator(EMAIL_INPUT).count().catch(() => 0);
+  return names > 0 && emails > 0;
+}
+
+async function safeWait(page: Page, ms: number): Promise<void> {
+  if (page.isClosed()) return;
+  await page.waitForTimeout(ms).catch(() => undefined);
+}
 
 async function clickApplyOnPage(page: Page): Promise<boolean> {
-  // Prefer accessible role matches (Ashby / Greenhouse / Lever)
+  if (page.isClosed()) return false;
+
   const roleCandidates = [
     page.getByRole("button", { name: APPLY_NAME }),
     page.getByRole("link", { name: APPLY_NAME }),
   ];
   for (const group of roleCandidates) {
     const n = await group.count().catch(() => 0);
-    for (let i = 0; i < Math.min(n, 6); i++) {
+    for (let i = 0; i < Math.min(n, 8); i++) {
       const btn = group.nth(i);
       if (!(await btn.isVisible().catch(() => false))) continue;
       const text = ((await btn.innerText().catch(() => "")) || "").trim();
-      // Skip final "Submit application" style
       if (/submit/i.test(text)) continue;
+      console.log(`[apply] Clicking role button: “${text.slice(0, 60)}”`);
       try {
         await btn.scrollIntoViewIfNeeded().catch(() => undefined);
-        await btn.click({ timeout: 6_000 });
+        await btn.click({ timeout: 8_000 });
         return true;
       } catch {
         try {
-          await btn.click({ timeout: 6_000, force: true });
+          await btn.click({ timeout: 8_000, force: true });
           return true;
         } catch {
           /* next */
@@ -54,42 +76,76 @@ async function clickApplyOnPage(page: Page): Promise<boolean> {
     }
   }
 
-  const selectors = [
-    'button:has-text("Apply for this Job")',
-    'button:has-text("Apply for this job")',
-    'a:has-text("Apply for this Job")',
-    'a:has-text("Apply for this job")',
-    'button:has-text("Apply for this role")',
-    'a:has-text("Apply for this role")',
-    'button:has-text("Apply for this position")',
-    'button:has-text("Apply now")',
-    'a:has-text("Apply now")',
-    'button:has-text("Apply Manually")',
-    'a.postings-btn:has-text("Apply")',
-    '[data-testid*="apply" i]',
-    '[data-qa="btn-apply"]',
-    'a[href*="/application"]',
-    'a[href*="apply"]',
-    'button:has-text("Apply")',
-    'a:has-text("Apply")',
-  ];
-
-  for (const sel of selectors) {
-    const loc = page.locator(sel).first();
-    if ((await loc.count()) === 0) continue;
-    if (!(await loc.isVisible().catch(() => false))) continue;
+  // Broader text match (Ashby uses "Apply for this Job")
+  const loose = page.locator(
+    'button:visible, a:visible, [role="button"]:visible'
+  );
+  const total = await loose.count().catch(() => 0);
+  for (let i = 0; i < Math.min(total, 40); i++) {
+    const el = loose.nth(i);
+    const text = ((await el.innerText().catch(() => "")) || "").replace(/\s+/g, " ").trim();
+    if (!text || text.length > 40) continue;
+    if (!/^apply\b/i.test(text)) continue;
+    if (/submit/i.test(text)) continue;
+    console.log(`[apply] Clicking text match: “${text}”`);
     try {
-      await loc.scrollIntoViewIfNeeded().catch(() => undefined);
-      await loc.click({ timeout: 5_000 });
+      await el.scrollIntoViewIfNeeded().catch(() => undefined);
+      await el.click({ timeout: 8_000 });
       return true;
     } catch {
       try {
-        await loc.click({ timeout: 5_000, force: true });
+        await el.click({ timeout: 8_000, force: true });
         return true;
       } catch {
         /* next */
       }
     }
+  }
+  return false;
+}
+
+/** Stripe careers often wrap Greenhouse — jump to boards URL when possible. */
+async function tryStripeGreenhouse(page: Page): Promise<boolean> {
+  const url = page.url();
+  const m = url.match(/[?&]gh_jid=(\d+)/i) || url.match(/\/(\d{6,})(?:\?|$)/);
+  if (!m) return false;
+  const jid = m[1];
+  // Prefer on-page greenhouse links
+  const ghLink = page.locator(`a[href*="greenhouse.io"][href*="${jid}"], a[href*="grnh.se"]`).first();
+  if ((await ghLink.count().catch(() => 0)) > 0) {
+    const href = await ghLink.getAttribute("href");
+    if (href) {
+      console.log(`[apply] Stripe → Greenhouse link ${href}`);
+      await page.goto(href, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => undefined);
+      return true;
+    }
+  }
+  // Common Stripe board token
+  const guess = `https://boards.greenhouse.io/stripe/jobs/${jid}`;
+  console.log(`[apply] Stripe → trying ${guess}`);
+  const resp = await page.goto(guess, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
+  return Boolean(resp && resp.ok());
+}
+
+async function tryDirectApplicationUrl(page: Page): Promise<boolean> {
+  const url = page.url();
+  if (/ashbyhq\.com|jobs\.ashby/i.test(url) && !/\/application/i.test(url)) {
+    const applyUrl = url.split("?")[0].replace(/\/?$/, "") + "/application";
+    console.log(`[apply] Ashby direct → ${applyUrl}`);
+    await page.goto(applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => undefined);
+    return true;
+  }
+  if (/greenhouse\.io|grnh\.se/i.test(url) && !/#app/i.test(url)) {
+    const next = `${url.split("#")[0]}#app`;
+    console.log(`[apply] Greenhouse #app → ${next}`);
+    await page.goto(next, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => undefined);
+    return true;
+  }
+  if (/jobs\.lever\.co/i.test(url) && !/\/apply/i.test(url)) {
+    const applyUrl = url.split("?")[0].replace(/\/?$/, "") + "/apply";
+    console.log(`[apply] Lever direct → ${applyUrl}`);
+    await page.goto(applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => undefined);
+    return true;
   }
   return false;
 }
@@ -100,59 +156,70 @@ export type OpenApplyResult = {
 };
 
 /**
- * Click Apply / Apply for this job/role and wait until form fields appear.
- * Follows popup/new-tab if the ATS opens one (common on Ashby).
+ * Always try to reach the application form from a JD/listing page.
+ * Handles Ashby /application, Greenhouse #app, Lever /apply, Stripe→Greenhouse, and popups.
  */
 export async function openApplyFormAndWait(page: Page): Promise<OpenApplyResult> {
-  if (await pageLooksLikeApplyForm(page)) {
-    return { opened: true, page };
-  }
-
-  const context = page.context();
-  const popupPromise = context.waitForEvent("page", { timeout: 10_000 }).catch(() => null);
-
-  const clicked = await clickApplyOnPage(page);
-  if (!clicked) {
-    // Greenhouse / Ashby hash or /application path
-    const url = page.url();
-    if (/greenhouse|grnh\.se/i.test(url) && !/#app/i.test(url)) {
-      await page.goto(`${url.split("#")[0]}#app`, { waitUntil: "domcontentloaded" }).catch(() => undefined);
-      await page.waitForTimeout(800);
-    } else if (/ashbyhq\.com|jobs\.ashby/i.test(url) && !/\/application/i.test(url)) {
-      const applyUrl = url.replace(/\/?$/, "") + "/application";
-      await page.goto(applyUrl, { waitUntil: "domcontentloaded" }).catch(() => undefined);
-      await page.waitForTimeout(1000);
-    }
-  }
-
-  const popup = await popupPromise;
   let active = page;
-  if (popup) {
-    await popup.waitForLoadState("domcontentloaded").catch(() => undefined);
-    await popup.waitForTimeout(800);
-    active = popup;
-    console.log(`[apply] Switched to popup/tab: ${popup.url()}`);
-  } else {
-    await page.waitForLoadState("domcontentloaded").catch(() => undefined);
-    await page.waitForTimeout(1200);
+  if (active.isClosed()) return { opened: false, page: active };
+
+  // Already on a real form?
+  if (!isListingUrl(active.url()) && (await pageLooksLikeApplyForm(active))) {
+    console.log(`[apply] Already on form: ${active.url()}`);
+    return { opened: true, page: active };
   }
 
-  // Wait for form inputs to appear
-  await active
-    .locator(
-      'input[type="email"], input[name*="email" i], #first_name, input[name="first_name"], textarea:visible'
-    )
-    .first()
-    .waitFor({ timeout: 12_000 })
-    .catch(() => undefined);
+  // Stripe listing → greenhouse board
+  if (/stripe\.com\/(jobs|careers)/i.test(active.url())) {
+    await tryStripeGreenhouse(active);
+    await safeWait(active, 800);
+  }
+
+  const context = active.context();
+  const popupPromise: Promise<Page | null> = context
+    .waitForEvent("page", { timeout: 8_000 })
+    .catch(() => null);
+
+  const clicked = await clickApplyOnPage(active);
+  console.log(`[apply] Apply click=${clicked} url=${active.url()}`);
+
+  if (!clicked) {
+    await tryDirectApplicationUrl(active);
+  }
+
+  const popupPage = await popupPromise;
+  if (popupPage && !popupPage.isClosed()) {
+    await popupPage.waitForLoadState("domcontentloaded").catch(() => undefined);
+    await safeWait(popupPage, 600);
+    active = popupPage;
+    console.log(`[apply] Using popup: ${active.url()}`);
+  } else {
+    await active.waitForLoadState("domcontentloaded").catch(() => undefined);
+    await safeWait(active, 1000);
+  }
 
   if (await pageLooksLikeApplyForm(active)) {
     return { opened: true, page: active };
   }
 
-  // Second click pass on the active page (some sites need two steps)
-  await clickApplyOnPage(active);
-  await active.waitForTimeout(1200);
+  // Second pass: direct URL + click again
+  await tryDirectApplicationUrl(active);
+  await safeWait(active, 800);
+  if (!(await pageLooksLikeApplyForm(active))) {
+    await clickApplyOnPage(active);
+    await safeWait(active, 1200);
+  }
+
+  // Wait for name/email fields
+  if (!active.isClosed()) {
+    await active
+      .locator(`${NAME_INPUT}, ${EMAIL_INPUT}`)
+      .first()
+      .waitFor({ state: "visible", timeout: 15_000 })
+      .catch(() => undefined);
+  }
+
   const opened = await pageLooksLikeApplyForm(active);
+  console.log(`[apply] Form opened=${opened} final=${active.url()}`);
   return { opened, page: active };
 }

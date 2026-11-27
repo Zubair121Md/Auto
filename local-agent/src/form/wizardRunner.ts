@@ -13,12 +13,13 @@ export type WizardResult = {
   steps: number;
   paused_at: "submit" | "blocked" | "no_form";
   form_opened: boolean;
+  /** Page the wizard ended on (may be a popup). */
+  activePage?: Page;
   message: string;
 };
 
 const MAX_STEPS = 10;
 
-/** Buttons that advance a wizard (never final submit). */
 const NEXT_SELECTORS = [
   'button:has-text("Next")',
   'button:has-text("Continue")',
@@ -33,7 +34,6 @@ const NEXT_SELECTORS = [
   'button[aria-label*="Continue" i]',
 ];
 
-/** Final submit — we highlight these but never click. */
 const SUBMIT_SELECTORS = [
   'button:has-text("Submit Application")',
   'button:has-text("Submit application")',
@@ -49,7 +49,6 @@ const SUBMIT_SELECTORS = [
 function looksLikeSubmitLabel(text: string): boolean {
   const t = text.replace(/\s+/g, " ").trim().toLowerCase();
   if (!t) return false;
-  // Never treat bare "Apply" as submit — that is the JD CTA and would stop too early.
   if (/^submit(\s+application)?$/.test(t)) return true;
   if (/^send(\s+application)?$/.test(t)) return true;
   if (/^finish$/.test(t)) return true;
@@ -64,6 +63,7 @@ function looksLikeNextLabel(text: string): boolean {
 }
 
 async function visibleCount(page: Page, selectors: string[]): Promise<number> {
+  if (page.isClosed()) return 0;
   let n = 0;
   for (const sel of selectors) {
     const loc = page.locator(sel);
@@ -79,7 +79,8 @@ async function findVisibleButton(
   page: Page,
   selectors: string[],
   predicate: (text: string) => boolean
-): Promise<ReturnType<Page["locator"]> | null> {
+) {
+  if (page.isClosed()) return null;
   for (const sel of selectors) {
     const loc = page.locator(sel);
     const c = await loc.count().catch(() => 0);
@@ -95,7 +96,6 @@ async function findVisibleButton(
       if (predicate(text)) return btn;
     }
   }
-  // Fallback: scan all primary-looking buttons
   const all = page.locator('button:visible, input[type="submit"]:visible, a[role="button"]:visible');
   const total = await all.count().catch(() => 0);
   for (let i = 0; i < Math.min(total, 30); i++) {
@@ -127,24 +127,28 @@ async function clickNext(page: Page): Promise<boolean> {
     page.waitForLoadState("domcontentloaded", { timeout: 12_000 }).catch(() => undefined),
     next.click({ timeout: 8_000 }),
   ]);
-  await page.waitForTimeout(1200);
+  if (!page.isClosed()) await page.waitForTimeout(1200).catch(() => undefined);
   return true;
 }
 
 async function highlightSubmit(page: Page): Promise<void> {
+  if (page.isClosed()) return;
   const submit = await findVisibleButton(page, SUBMIT_SELECTORS, looksLikeSubmitLabel);
   if (!submit) return;
   await submit.scrollIntoViewIfNeeded().catch(() => undefined);
-  await submit.evaluate(`(el) => {
-    el.style.outline = "3px solid #e11d48";
-    el.style.outlineOffset = "4px";
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-  }`).catch(() => undefined);
+  await submit
+    .evaluate(`(el) => {
+      el.style.outline = "3px solid #e11d48";
+      el.style.outlineOffset = "4px";
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }`)
+    .catch(() => undefined);
   console.log("[wizard] Submit highlighted — your turn to review & click Submit.");
 }
 
 async function tryUploadResume(page: Page, packet: ApplyPacket): Promise<string[]> {
   const filled: string[] = [];
+  if (page.isClosed()) return filled;
   const raw = packet.resume?.storage_path || "";
   if (!raw) return filled;
 
@@ -163,25 +167,24 @@ async function tryUploadResume(page: Page, packet: ApplyPacket): Promise<string[
   });
   if (!filePath) return filled;
 
-  const inputs = page.locator('input[type="file"]:visible, input[type="file"]');
+  const inputs = page.locator('input[type="file"]');
   const count = await inputs.count().catch(() => 0);
   for (let i = 0; i < Math.min(count, 3); i++) {
     try {
       await inputs.nth(i).setInputFiles(filePath);
       filled.push(`resume:${path.basename(filePath)}`);
       console.log(`[wizard] Uploaded resume → ${path.basename(filePath)}`);
-      await page.waitForTimeout(600);
+      await page.waitForTimeout(600).catch(() => undefined);
       break;
     } catch {
-      /* try next file input */
+      /* try next */
     }
   }
   return filled;
 }
 
 /**
- * Full assist flow:
- * Apply → fill step → Next → … → stop at Submit (never auto-submit).
+ * Apply → fill → Next… → pause at Submit (never auto-submit).
  */
 export async function runApplyWizard(
   page: Page,
@@ -192,30 +195,25 @@ export async function runApplyWizard(
   const notes: string[] = [];
   const manualAnswers: { question: string; answer: string }[] = [];
 
-  // Always use shared Apply click (handles Ashby popup + "Apply for this Job/role")
-  let active = page;
-  let opened = await pageLooksLikeApplyForm(active);
-  if (!opened) {
-    const first = await openApplyFormAndWait(active);
-    active = first.page;
-    opened = first.opened;
-  }
-  if (!opened) {
-    // Adapter-specific fallback, then one more shared pass
-    if (adapter.openApplyForm) {
-      const maybe = await adapter.openApplyForm(active);
-      if (maybe && typeof maybe === "object" && "url" in maybe) {
-        active = maybe as Page;
-      }
+  // ALWAYS run openApplyFormAndWait — never trust JD-page false positives
+  console.log(`[wizard] Opening apply form from ${page.url()}`);
+  let result = await openApplyFormAndWait(page);
+  let active = result.page;
+  let opened = result.opened;
+
+  if (!opened && adapter.openApplyForm) {
+    const maybe = await adapter.openApplyForm(active);
+    if (maybe && typeof maybe === "object" && "url" in maybe) {
+      active = maybe as Page;
     }
-    const second = await openApplyFormAndWait(active);
-    active = second.page;
-    opened = second.opened;
+    result = await openApplyFormAndWait(active);
+    active = result.page;
+    opened = result.opened;
   }
 
-  console.log(`[wizard] Form open=${opened} url=${active.url()}`);
+  console.log(`[wizard] Form open=${opened} url=${active.isClosed() ? "(closed)" : active.url()}`);
 
-  if (!opened) {
+  if (!opened || active.isClosed()) {
     return {
       filled: [],
       notes: ["Could not open Apply form from job page"],
@@ -223,26 +221,43 @@ export async function runApplyWizard(
       steps: 0,
       paused_at: "no_form",
       form_opened: false,
+      activePage: active,
       message:
-        "Could not reach the application form. Click Apply / Apply for this job in the open browser, then re-queue assist.",
+        "Could not open the Apply form. In the Chromium window click Apply / Apply for this Job, then re-queue assist.",
     };
   }
 
   for (let step = 1; step <= MAX_STEPS; step++) {
-    console.log(`[wizard] Step ${step}/${MAX_STEPS}`);
+    if (active.isClosed()) {
+      notes.push(`s${step}:browser closed unexpectedly`);
+      break;
+    }
+    console.log(`[wizard] Step ${step}/${MAX_STEPS} @ ${active.url()}`);
 
-    const fill = await adapter.fill(active, packet);
-    filled.push(...fill.filled);
-    notes.push(...fill.notes.map((n) => `s${step}:${n}`));
+    try {
+      const fill = await adapter.fill(active, packet);
+      filled.push(...fill.filled);
+      notes.push(...fill.notes.map((n) => `s${step}:${n}`));
+    } catch (err) {
+      notes.push(`s${step}:fill error ${String(err).slice(0, 100)}`);
+      console.warn("[wizard] fill error", err);
+    }
+
+    if (active.isClosed()) break;
 
     filled.push(...(await tryUploadResume(active, packet)));
 
-    const report = await handleOpenQuestions(active, packet, { interactive: false });
-    filled.push(...report.filled);
-    manualAnswers.push(...report.manualAnswers);
-    notes.push(...report.skipped.map((s) => `s${step}:skip ${s}`));
+    try {
+      const report = await handleOpenQuestions(active, packet, { interactive: false });
+      filled.push(...report.filled);
+      manualAnswers.push(...report.manualAnswers);
+      notes.push(...report.skipped.map((s) => `s${step}:skip ${s}`));
+    } catch (err) {
+      notes.push(`s${step}:questions error ${String(err).slice(0, 80)}`);
+    }
 
-    // Prefer Next when both exist; otherwise pause at Submit
+    if (active.isClosed()) break;
+
     const nextBtn = await findVisibleButton(active, NEXT_SELECTORS, looksLikeNextLabel);
     if (nextBtn) {
       const clicked = await clickNext(active);
@@ -251,23 +266,43 @@ export async function runApplyWizard(
         break;
       }
       await active
-        .locator('input:visible, textarea:visible, select:visible')
+        .locator("input:visible, textarea:visible, select:visible")
         .first()
         .waitFor({ timeout: 10_000 })
         .catch(() => undefined);
       continue;
     }
 
-    if (await hasSubmitReady(active) || (await visibleCount(active, SUBMIT_SELECTORS)) > 0) {
+    if ((await hasSubmitReady(active)) || (await visibleCount(active, SUBMIT_SELECTORS)) > 0) {
       await highlightSubmit(active);
       return {
         filled: [...new Set(filled)],
         notes,
         manualAnswers,
         steps: step,
-        paused_at: "submit",
+        paused_at: filled.length ? "submit" : "blocked",
         form_opened: true,
-        message: `Filled ${step} step(s) — Submit is highlighted. Review and click Submit yourself.`,
+        activePage: active,
+        message: filled.length
+          ? `Filled ${step} step(s) — Submit is highlighted. Review and click Submit yourself.`
+          : "On the form but no fields could be filled — complete in the open browser, then Submit.",
+      };
+    }
+
+    // Still look like a form with fields we filled — pause for user
+    if (filled.length > 0 || (await pageLooksLikeApplyForm(active))) {
+      await highlightSubmit(active);
+      return {
+        filled: [...new Set(filled)],
+        notes,
+        manualAnswers,
+        steps: step,
+        paused_at: filled.length ? "submit" : "blocked",
+        form_opened: true,
+        activePage: active,
+        message: filled.length
+          ? "Form filled as far as possible — review and click Submit yourself."
+          : "On application page — finish any remaining fields and Submit yourself.",
       };
     }
 
@@ -275,7 +310,7 @@ export async function runApplyWizard(
     break;
   }
 
-  await highlightSubmit(active);
+  if (!active.isClosed()) await highlightSubmit(active);
   const anyFilled = filled.length > 0;
   return {
     filled: [...new Set(filled)],
@@ -283,9 +318,10 @@ export async function runApplyWizard(
     manualAnswers,
     steps: MAX_STEPS,
     paused_at: anyFilled ? "submit" : "blocked",
-    form_opened: true,
+    form_opened: anyFilled || opened,
+    activePage: active,
     message: anyFilled
       ? "Reached end of wizard — review the form and click Submit yourself."
-      : "Wizard blocked (login/CAPTCHA/unknown step). Finish in the open browser.",
+      : "Could not complete the form automatically. Finish Apply → fields → Submit in the open browser.",
   };
 }

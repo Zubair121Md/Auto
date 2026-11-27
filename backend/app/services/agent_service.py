@@ -473,6 +473,9 @@ def _task_activity_row(task: AgentTask) -> dict[str, Any]:
             "failed": "Failed",
         }.get(task.status, task.status)
     detail = result.get("message") or result.get("reason") or task.last_error or ""
+    # Don't keep a stale "Paused before submit" message when we never filled
+    if task.status == "needs_user" and "Paused before submit" in str(detail):
+        detail = result.get("message") or "Open listing, click Apply, then re-queue assist."
     if task.task_type == "verify_posting" and "active" in result:
         detail = f"{'Active' if result.get('active') else 'Expired/inactive'} — {result.get('reason') or ''}"
     job_blob = payload.get("job") if isinstance(payload.get("job"), dict) else {}

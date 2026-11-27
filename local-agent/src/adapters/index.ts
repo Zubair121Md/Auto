@@ -23,6 +23,10 @@ export function detectAts(url: string): AtsKind {
 }
 
 export function getAdapter(url: string): AtsAdapter {
+  // Stripe careers often embed Greenhouse (gh_jid=…)
+  if (/stripe\.com/i.test(url) && /gh_jid=\d+/i.test(url)) {
+    return greenhouseAdapter;
+  }
   for (const a of ADAPTERS) {
     if (a.kind !== "generic" && a.match(url)) return a;
   }

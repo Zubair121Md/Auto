@@ -100,8 +100,9 @@ export async function handleOpenQuestions(
 ): Promise<FillReport> {
   const interactive = opts.interactive !== false && Boolean(process.stdin.isTTY);
   const report: FillReport = { filled: [], skipped: [], manualAnswers: [] };
+  if (page.isClosed()) return report;
   const textareas = page.locator("textarea:visible");
-  const count = await textareas.count();
+  const count = await textareas.count().catch(() => 0);
 
   for (let i = 0; i < Math.min(count, 8); i++) {
     const area = textareas.nth(i);
