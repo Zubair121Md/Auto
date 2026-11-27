@@ -19,7 +19,10 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_host: str = "127.0.0.1"
     app_port: int = 8000
-    app_cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    app_cors_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "https://auto-lovat-gamma.vercel.app"
+    )
 
     # Local Postgres or Supabase connection string (Session mode / URI)
     database_url: str = (

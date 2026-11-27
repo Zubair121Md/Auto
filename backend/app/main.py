@@ -35,12 +35,24 @@ def create_app() -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    # Always include known web origin; merge with APP_CORS_ORIGINS from env
+    origins = list(
+        dict.fromkeys(
+            [
+                *settings.cors_origins,
+                "https://auto-lovat-gamma.vercel.app",
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+            ]
+        )
+    )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins,
+        allow_origins=origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["*"],
     )
     @app.get("/")
     def root() -> dict:

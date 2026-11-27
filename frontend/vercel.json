@@ -1,5 +1,16 @@
 {
   "rewrites": [
-    { "source": "/((?!api|health).*)", "destination": "/index.html" }
+    {
+      "source": "/health",
+      "destination": "https://auto-6myx.onrender.com/health"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "https://auto-6myx.onrender.com/api/:path*"
+    },
+    {
+      "source": "/((?!api/|health$).*)",
+      "destination": "/index.html"
+    }
   ]
 }

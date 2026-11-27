@@ -95,22 +95,26 @@ The Docker CMD already runs `alembic upgrade head` then starts uvicorn.
 
 ---
 
-## Frontend on Vercel (done: https://auto-lovat-gamma.vercel.app)
+## Frontend on Vercel (https://auto-lovat-gamma.vercel.app)
 
-Connect the UI to the Render API:
+API: `https://auto-6myx.onrender.com`
 
-1. Copy your Render service URL (Dashboard → service → **URL**), e.g. `https://something.onrender.com`
-2. On **Vercel** → Project → Settings → Environment Variables:
-   ```text
-   VITE_API_BASE=https://YOUR-RENDER-SERVICE.onrender.com
-   ```
-3. Redeploy the Vercel project (Build must rebuild so Vite inlines the var).
-4. On **Render** → Environment, set:
+### Recommended (no CORS pain): proxy via `frontend/vercel.json`
+1. On **Vercel** → Environment Variables:
+   - **Delete** `VITE_API_BASE` (or set it to empty)
+2. Redeploy Vercel so rewrites proxy `/api/*` and `/health` to Render.
+3. On **Render** → Environment (still set this):
    ```text
    APP_CORS_ORIGINS=https://auto-lovat-gamma.vercel.app,http://localhost:5173
    ```
-5. Restart / redeploy the Render service.
-6. Open https://auto-lovat-gamma.vercel.app — Dashboard should show system status connected.
+4. Redeploy Render after pulling latest (CORS defaults now include Vercel).
+
+### Alternative: direct browser → Render
+```text
+VITE_API_BASE=https://auto-6myx.onrender.com
+APP_CORS_ORIGINS=https://auto-lovat-gamma.vercel.app,http://localhost:5173
+```
+Both must be set; then redeploy both.
 
 ---
 
