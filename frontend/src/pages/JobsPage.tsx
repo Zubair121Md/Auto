@@ -35,9 +35,8 @@ export function JobsPage() {
   const openableParam = searchParams.get('openable') === '1'
 
   const [q, setQ] = useState('')
-  const [cities, setCities] = useState<string[]>(
-    viewAll ? ALL_CITY_KEYS : ['hyderabad', 'bangalore'],
-  )
+  // Empty cities = broad India/remote filter (matches dashboard Verified jobs count)
+  const [cities, setCities] = useState<string[]>(viewAll ? [] : [])
   const [roleSlug, setRoleSlug] = useState('')
   const [source, setSource] = useState('')
   const [workMode, setWorkMode] = useState('')
@@ -49,7 +48,7 @@ export function JobsPage() {
   const [query, setQuery] = useState('analyst OR business analyst OR data analyst OR python')
 
   useEffect(() => {
-    if (viewAll) setCities(ALL_CITY_KEYS)
+    if (viewAll) setCities([])
     if (userStateParam) setUserState(userStateParam)
     if (minScoreParam) setMinScore(minScoreParam)
     if (openableParam) setOpenableOnly(true)
@@ -58,7 +57,8 @@ export function JobsPage() {
   const filters = useMemo(
     () => ({
       q,
-      cities: cities.join(','),
+      // Omit cities when empty so API uses india_only (same gate as dashboard stats)
+      cities: cities.length ? cities.join(',') : undefined,
       role_slug: roleSlug,
       source,
       work_mode: workMode,
@@ -68,6 +68,7 @@ export function JobsPage() {
       unapplied_only: true,
       openable_only: openableOnly || undefined,
       india_only: 'true',
+      verified_only: true,
     }),
     [q, cities, roleSlug, source, workMode, lpaFit, userState, minScore, openableOnly],
   )
@@ -289,11 +290,12 @@ export function JobsPage() {
       </div>
 
       <p className="text-sm text-[var(--ink-muted)]">
-        Showing <strong className="text-[var(--ink)]">{jobCount}</strong> unapplied jobs
-        {cities.length < ALL_CITY_KEYS.length
-          ? ` in ${cities.length} cities — click “Select all India” or a dashboard card to widen`
-          : ' across India cities'}
-        .
+        Showing <strong className="text-[var(--ink)]">{jobCount}</strong> agent-verified, unapplied
+        India/remote jobs
+        {cities.length
+          ? ` filtered to ${cities.length} city chip(s)`
+          : ' (same scope as dashboard Verified jobs)'}
+        . Tick cities only if you want a tighter list.
       </p>
 
       <div className="space-y-3">
@@ -311,8 +313,9 @@ export function JobsPage() {
         )}
         {!jobsQuery.isLoading && !(jobsQuery.data ?? []).length && (
           <p className="text-sm text-[var(--ink-muted)]">
-            No unapplied India jobs for these filters — widen cities, clear filters, or run
-            Discover / Portal crawl.
+            No verified India/remote jobs yet. Dashboard “Pending agent check” means listings are
+            waiting for Local agent → Queue posting checks. US-only verified roles are hidden from
+            this India feed.
           </p>
         )}
       </div>

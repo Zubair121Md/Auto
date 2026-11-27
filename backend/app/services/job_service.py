@@ -5,7 +5,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.integrations.adzuna import AdzunaAdapter
@@ -297,21 +297,50 @@ def _ingest_records(
 
 def job_stats(db: Session) -> dict[str, Any]:
     verified = Job.qc_json.contains({"listing_verified": True})
-    base = db.query(Job).filter(Job.status != "expired", verified)
+    # Same India/remote location gate as the Jobs list (india_only, no city chips)
+    india_loc = or_(
+        *[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS + ["remote"]]
+    )
+    not_placeholder = and_(
+        ~Job.canonical_url.ilike("%example.com%"),
+        ~Job.canonical_url.ilike("%example.org%"),
+        Job.canonical_url != "about:blank",
+    )
+    base = db.query(Job).filter(
+        Job.status != "expired", verified, india_loc, not_placeholder
+    )
     total = base.count()
     interested = (
         db.query(Job)
-        .filter(Job.user_state == "interested", Job.status != "expired", verified)
+        .filter(
+            Job.user_state == "interested",
+            Job.status != "expired",
+            verified,
+            india_loc,
+            not_placeholder,
+        )
         .count()
     )
     saved = (
         db.query(Job)
-        .filter(Job.user_state == "saved", Job.status != "expired", verified)
+        .filter(
+            Job.user_state == "saved",
+            Job.status != "expired",
+            verified,
+            india_loc,
+            not_placeholder,
+        )
         .count()
     )
     strong = (
         db.query(Job)
-        .filter(Job.match_score >= 55, Job.status != "expired", verified)
+        .filter(
+            Job.match_score >= 55,
+            Job.status != "expired",
+            verified,
+            india_loc,
+            not_placeholder,
+        )
         .count()
     )
     with_real_url = (
@@ -319,16 +348,21 @@ def job_stats(db: Session) -> dict[str, Any]:
         .filter(
             Job.status != "expired",
             verified,
+            india_loc,
+            not_placeholder,
             Job.canonical_url.isnot(None),
-            ~Job.canonical_url.ilike("%example.com%"),
-            Job.canonical_url != "about:blank",
             Job.canonical_url.ilike("http%"),
         )
         .count()
     )
     pending_verify = (
         db.query(Job)
-        .filter(Job.status != "expired", ~verified)
+        .filter(Job.status != "expired", ~verified, not_placeholder)
+        .count()
+    )
+    verified_any = (
+        db.query(Job)
+        .filter(Job.status != "expired", verified, not_placeholder)
         .count()
     )
     return {
@@ -338,6 +372,7 @@ def job_stats(db: Session) -> dict[str, Any]:
         "saved": saved,
         "openable_listings": with_real_url,
         "pending_verify": pending_verify,
+        "verified_any": verified_any,
     }
 
 

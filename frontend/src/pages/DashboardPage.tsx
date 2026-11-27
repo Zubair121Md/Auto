@@ -64,7 +64,7 @@ export function DashboardPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard
-          label="Verified jobs"
+          label="Verified India jobs"
           value={String(stats.data?.jobs_total ?? '—')}
           to="/jobs?view=all"
         />
@@ -79,7 +79,7 @@ export function DashboardPage() {
           to="/agent"
         />
         <StatCard
-          label="Openable listings"
+          label="Openable (India)"
           value={String(openable ?? '—')}
           to="/jobs?view=all&openable=1"
         />
@@ -89,6 +89,12 @@ export function DashboardPage() {
           to="/applications"
         />
       </div>
+      {(stats.data?.verified_any ?? 0) > (stats.data?.jobs_total ?? 0) && (
+        <p className="text-sm text-[var(--ink-muted)]">
+          {stats.data?.verified_any} listings verified worldwide; {stats.data?.jobs_total} match
+          India/remote and show under Jobs. The rest are outside your India feed.
+        </p>
+      )}
 
       <div className="panel p-5 text-sm text-[var(--ink-muted)]">
         <p className="font-semibold text-[var(--ink)]">How to apply</p>

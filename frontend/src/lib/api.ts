@@ -206,6 +206,7 @@ export async function fetchJobStats(): Promise<{
   saved: number
   openable_listings?: number
   pending_verify?: number
+  verified_any?: number
 }> {
   return json(await apiFetch('/api/v1/jobs/stats'))
 }
