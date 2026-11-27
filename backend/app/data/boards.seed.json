@@ -1,0 +1,19 @@
+{
+  "ashby": [
+    "abridge", "airtable", "ashby", "browserbase", "cursor", "deel", "hex", "linear",
+    "maybern", "mercury", "middesk", "modal", "montecarlodata", "neon", "newtonx",
+    "openai", "orum", "pareto-ai", "pave", "posthog", "protege", "ramp", "render",
+    "replit", "sardine", "supabase", "swarmaero", "titan-ai", "unit", "vanta",
+    "vercel", "warp", "watershed", "xbowcareers", "zip"
+  ],
+  "lever": [
+    "matchgroup", "netflix", "palantir", "plaid", "ro", "spotify", "voleon",
+    "shopify", "reddit", "twitch", "eventbrite", "box", "wealthsimple", "nubank"
+  ],
+  "greenhouse_priority_india": [
+    "razorpay", "freshworks", "postman", "browserstack", "chargebee", "hasura",
+    "zoho", "phonepe", "swiggy", "zomato", "flipkart", "meesho", "cred", "groww",
+    "zerodha", "upstox", "clevertap", "docusign", "stripe", "databricks", "notion",
+    "figma", "cloudflare", "gitlab", "atlassian", "adobe", "salesforce", "oracle"
+  ]
+}

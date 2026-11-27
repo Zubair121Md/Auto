@@ -71,11 +71,13 @@ def jobs_stats(db: Session = Depends(get_db)) -> dict:
 def list_jobs(
     q: Optional[str] = None,
     location: Optional[str] = None,
+    cities: Optional[str] = None,
     source: Optional[str] = None,
     role_slug: Optional[str] = None,
     work_mode: Optional[str] = None,
     lpa_fit: Optional[str] = None,
     user_state: Optional[str] = None,
+    india_only: bool = Query(default=True),
     min_score: Optional[float] = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[JobOut]:
@@ -83,13 +85,26 @@ def list_jobs(
         db,
         q=q,
         location=location,
+        cities=cities,
         source=source,
         role_slug=role_slug,
         work_mode=work_mode,
         lpa_fit=lpa_fit,
         user_state=user_state,
         min_score=min_score,
+        india_only=india_only,
     )
+
+
+@router.get("/meta/india-cities")
+def india_cities() -> dict:
+    from app.utils.india_locations import DEFAULT_SELECTED_CITIES, INDIA_CITIES
+
+    return {
+        "cities": INDIA_CITIES,
+        "defaults": DEFAULT_SELECTED_CITIES,
+        "market": "India",
+    }
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)

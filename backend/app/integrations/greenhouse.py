@@ -70,11 +70,14 @@ class GreenhouseAdapter(JobSourceAdapter):
                         ]
                         if tokens and not any(t in blob for t in tokens):
                             continue
+                    abs_url = (item.get("absolute_url") or "").strip()
+                    if abs_url and not abs_url.startswith(("http://", "https://")):
+                        abs_url = f"https://boards.greenhouse.io{abs_url if abs_url.startswith('/') else '/' + abs_url}"
                     jobs.append(
                         {
                             "source_name": self.source_name,
                             "source_job_id": str(item.get("id")),
-                            "canonical_url": item.get("absolute_url") or "",
+                            "canonical_url": abs_url,
                             "company_name": board.title(),
                             "job_title": title,
                             "location": loc or "Unknown",

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
+import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
   approveApplication,
   fetchApplications,
@@ -71,16 +72,10 @@ export function ApplicationsPage() {
                     {payload.match_score != null ? ` · Score ${payload.match_score}` : ''}
                   </p>
                 </div>
-                {typeof payload.canonical_url === 'string' && payload.canonical_url && (
-                  <a
-                    href={payload.canonical_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn-secondary"
-                  >
-                    Open listing
-                  </a>
-                )}
+                <ExternalListingLink
+                  href={typeof payload.canonical_url === 'string' ? payload.canonical_url : null}
+                  className="btn-secondary"
+                />
               </div>
 
               <p className="mt-3 rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">

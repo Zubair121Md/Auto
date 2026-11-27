@@ -23,21 +23,10 @@ from app.services.matching import pick_best_role
 from app.services.profile_service import get_or_create_profile
 from app.utils.normalize import normalize_job
 
-INDIA_LOCATION_TOKENS = (
-    "india",
-    "bengaluru",
-    "bangalore",
-    "hyderabad",
-    "chennai",
-    "mumbai",
-    "pune",
-    "delhi",
-    "gurgaon",
-    "gurugram",
-    "noida",
-    "kolkata",
-    "ahmedabad",
-    "remote",
+from app.utils.india_locations import (
+    INDIA_ANY_TOKENS,
+    city_tokens,
+    location_matches_cities,
 )
 
 ADAPTERS = {
@@ -324,12 +313,14 @@ def list_jobs(
     *,
     q: Optional[str] = None,
     location: Optional[str] = None,
+    cities: Optional[str] = None,
     source: Optional[str] = None,
     role_slug: Optional[str] = None,
     work_mode: Optional[str] = None,
     lpa_fit: Optional[str] = None,
     user_state: Optional[str] = None,
     min_score: Optional[float] = None,
+    india_only: bool = True,
 ) -> list[Job]:
     query = db.query(Job).filter(Job.status != "expired")
     if q:
@@ -339,14 +330,25 @@ def list_jobs(
             | (Job.company_name.ilike(like))
             | (Job.description_text.ilike(like))
         )
-    if location:
+
+    city_keys = [c.strip() for c in (cities or "").split(",") if c.strip()]
+    if city_keys:
+        tokens = city_tokens(city_keys)
+        if tokens:
+            query = query.filter(or_(*[Job.location.ilike(f"%{token}%") for token in tokens]))
+    elif location:
         loc = location.strip().lower()
         if loc in {"india", "in", "india/remote"}:
             query = query.filter(
-                or_(*[Job.location.ilike(f"%{token}%") for token in INDIA_LOCATION_TOKENS])
+                or_(*[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS])
             )
         else:
             query = query.filter(Job.location.ilike(f"%{location}%"))
+    elif india_only:
+        query = query.filter(
+            or_(*[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS + ["remote"]])
+        )
+
     if source:
         query = query.filter(Job.source_name == source)
     if role_slug:
@@ -359,7 +361,15 @@ def list_jobs(
         query = query.filter(Job.user_state == user_state)
     if min_score is not None:
         query = query.filter(Job.match_score >= min_score)
-    return query.order_by(Job.match_score.desc().nullslast(), Job.first_seen_at.desc()).all()
+
+    jobs = query.order_by(Job.match_score.desc().nullslast(), Job.first_seen_at.desc()).all()
+    if city_keys:
+        jobs = [
+            j
+            for j in jobs
+            if location_matches_cities(j.location, city_keys, j.description_text or "")
+        ]
+    return jobs
 
 
 def get_job(db: Session, job_id: UUID) -> Job:

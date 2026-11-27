@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ExternalListingLink } from '../components/ExternalListingLink'
 import { prepareApplication, fetchJob, updateJobState } from '../lib/api'
 
 export function JobDetailPage() {
@@ -90,11 +91,9 @@ export function JobDetailPage() {
         <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('match')}>
           Re-run role match
         </button>
-        {job.canonical_url && job.canonical_url !== 'about:blank' && (
-          <a href={job.canonical_url} target="_blank" rel="noreferrer" className="btn-secondary">
-            Open original listing
-          </a>
-        )}
+        <ExternalListingLink href={job.canonical_url} className="btn-secondary">
+          Open listing
+        </ExternalListingLink>
       </div>
       {prepareMutation.isError && (
         <p className="text-sm text-[var(--warn)]">{(prepareMutation.error as Error).message}</p>

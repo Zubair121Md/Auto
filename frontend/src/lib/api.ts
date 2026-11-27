@@ -99,7 +99,7 @@ export async function fetchIntegrations(): Promise<SourceIntegration[]> {
 }
 
 export async function fetchJobs(
-  params: Record<string, string | number | undefined> = {},
+  params: Record<string, string | number | boolean | undefined> = {},
 ): Promise<Job[]> {
   const qs = new URLSearchParams()
   Object.entries(params).forEach(([key, value]) => {

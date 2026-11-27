@@ -19,6 +19,7 @@ from app.services.employer_catalog import sync_employer_catalog
 from app.services.extraction import extract_job_fields
 from app.services.quality_control import apply_qc_to_job
 from app.services.profile_service import get_or_create_profile
+from app.utils.india_locations import location_is_india
 
 
 BATCH_DEFAULT = 25
@@ -59,11 +60,27 @@ async def crawl_employer_batch(
 
     for board in boards:
         try:
-            records = await _fetch_board(board, query=query, limit=15)
+            records = await _fetch_board(board, query=query, limit=40)
+            # India-only ingest: keep India city / India remote signal
+            india_records = [
+                r
+                for r in records
+                if location_is_india(
+                    str(r.get("location") or ""),
+                    str(r.get("description_text") or ""),
+                )
+                or "remote" in str(r.get("location") or "").lower()
+            ]
+            # Prefer India hits; if board has none, skip (don't flood with US-only)
+            records = india_records
             board_created = 0
             board_updated = 0
-            for raw in records:
+            for raw in records[:20]:
                 raw["company_name"] = raw.get("company_name") or board.company_name
+                # Ensure absolute listing URL
+                url = str(raw.get("canonical_url") or "").strip()
+                if url and not url.startswith(("http://", "https://")):
+                    raw["canonical_url"] = f"https://{url.lstrip('/')}"
                 raw.setdefault("source_metadata", {})
                 raw["source_metadata"]["employer_board_id"] = str(board.id)
                 raw["source_metadata"]["ats_type"] = board.ats_type

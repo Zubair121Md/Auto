@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
   discoverJobs,
   fetchIntegrations,
@@ -11,10 +12,22 @@ import {
 } from '../lib/api'
 import type { Job } from '../types/jobs'
 
+const INDIA_CITIES = [
+  { key: 'hyderabad', label: 'Hyderabad' },
+  { key: 'bangalore', label: 'Bangalore' },
+  { key: 'chennai', label: 'Chennai' },
+  { key: 'mumbai', label: 'Mumbai' },
+  { key: 'pune', label: 'Pune' },
+  { key: 'delhi_ncr', label: 'Delhi / NCR' },
+  { key: 'kolkata', label: 'Kolkata' },
+  { key: 'ahmedabad', label: 'Ahmedabad' },
+  { key: 'remote_india', label: 'Remote (India)' },
+]
+
 export function JobsPage() {
   const queryClient = useQueryClient()
   const [q, setQ] = useState('')
-  const [location, setLocation] = useState('India')
+  const [cities, setCities] = useState<string[]>(['hyderabad', 'bangalore'])
   const [roleSlug, setRoleSlug] = useState('')
   const [source, setSource] = useState('')
   const [workMode, setWorkMode] = useState('')
@@ -25,13 +38,14 @@ export function JobsPage() {
   const filters = useMemo(
     () => ({
       q,
-      location,
+      cities: cities.join(','),
       role_slug: roleSlug,
       source,
       work_mode: workMode,
       lpa_fit: lpaFit,
+      india_only: 'true',
     }),
-    [q, location, roleSlug, source, workMode, lpaFit],
+    [q, cities, roleSlug, source, workMode, lpaFit],
   )
 
   const jobsQuery = useQuery({ queryKey: ['jobs', filters], queryFn: () => fetchJobs(filters) })
@@ -44,13 +58,9 @@ export function JobsPage() {
       const parts = Object.entries(result.per_source || {})
         .map(([k, v]) => `${k} +${v.created}`)
         .join(' · ')
-      const errs = (result as { errors?: string[] }).errors?.length
-        ? ` · issues: ${(result as { errors?: string[] }).errors!.slice(0, 2).join('; ')}`
-        : ''
-      setMessage(`Discovery: +${result.created} new, ${result.updated} updated. ${parts}${errs}`)
+      setMessage(`Discovery: +${result.created} new, ${result.updated} updated. ${parts}`)
       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
       await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
-      await queryClient.invalidateQueries({ queryKey: ['integrations'] })
     },
     onError: (err: Error) => setMessage(err.message),
   })
@@ -72,6 +82,10 @@ export function JobsPage() {
     onError: (err: Error) => setMessage(err.message),
   })
 
+  const toggleCity = (key: string) => {
+    setCities((prev) => (prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]))
+  }
+
   const continuous = (sourcesQuery.data ?? []).filter(
     (s) => (s.configuration_json as { continuous?: boolean })?.continuous || s.status === 'Available',
   )
@@ -79,22 +93,58 @@ export function JobsPage() {
   return (
     <section className="space-y-6">
       <div>
-        <h1 className="text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
+        <p className="text-sm font-semibold text-[var(--accent)]">India only</p>
+        <h1 className="mt-1 text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
           Jobs
         </h1>
         <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-          India-first feed from Greenhouse, Lever, Remotive, Arbeitnow, and Adzuna. Matching is
-          case-insensitive (analyst = Analyst) and scored against your role tracks + LPA.
+          Tick the cities you want. Hyderabad and Bangalore are on by default. Matching is
+          case-insensitive (analyst = Analyst).
         </p>
       </div>
 
       {message && (
-        <p className="rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
+        <p className="rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
           {message}
         </p>
       )}
 
-      <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
+      <div className="panel p-5">
+        <p className="mb-2 text-sm font-semibold">Cities</p>
+        <div className="flex flex-wrap gap-2">
+          {INDIA_CITIES.map((city) => {
+            const on = cities.includes(city.key)
+            return (
+              <label key={city.key} className="city-chip" data-on={on ? 'true' : 'false'}>
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={() => toggleCity(city.key)}
+                />
+                {city.label}
+              </label>
+            )
+          })}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setCities(['hyderabad', 'bangalore'])}
+          >
+            Hyd + Bangalore
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setCities(INDIA_CITIES.map((c) => c.key))}
+          >
+            Select all India
+          </button>
+        </div>
+      </div>
+
+      <div className="panel p-5">
         <div className="flex flex-wrap items-end gap-3">
           <label className="min-w-[16rem] flex-1 text-sm">
             Discovery query
@@ -120,36 +170,22 @@ export function JobsPage() {
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                   : src.status === 'Unavailable'
                     ? 'bg-rose-50 text-rose-700'
-                    : 'bg-amber-50 text-[var(--warn)]',
+                    : 'bg-[var(--saffron-soft)] text-[var(--warn)]',
               ].join(' ')}
             >
               {src.display_name}: {src.status}
             </span>
           ))}
         </div>
-        <p className="mt-2 text-xs text-[var(--ink-muted)]">
-          LinkedIn / Naukri continuous scrape is not available (terms &amp; bot protections) —
-          Playwright cannot bypass that. Paste a listing URL via Manual import if needed. Adzuna
-          needs <code>ADZUNA_APP_ID</code> + <code>ADZUNA_APP_KEY</code> on Render for India results.
-        </p>
       </div>
 
-      <div className="flex flex-wrap gap-3 rounded-[var(--radius)] border border-[var(--line)] bg-white p-4">
+      <div className="flex flex-wrap gap-3 panel p-4">
         <input
           className="input max-w-xs"
           placeholder="Search title/company"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
-        <input
-          className="input max-w-[10rem]"
-          placeholder="Location (India)"
-          value={location}
-          onChange={(e) => setLocation(e.target.value)}
-        />
-        <button type="button" className="btn-secondary" onClick={() => setLocation('')}>
-          Clear location
-        </button>
         <select
           className="input max-w-[12rem]"
           value={roleSlug}
@@ -203,7 +239,7 @@ export function JobsPage() {
         )}
         {!jobsQuery.isLoading && !(jobsQuery.data ?? []).length && (
           <p className="text-sm text-[var(--ink-muted)]">
-            No jobs for these filters — try clearing location, or run discovery.
+            No India jobs for these cities yet — tick more cities or run discovery / Portal crawl.
           </p>
         )}
       </div>
@@ -223,7 +259,7 @@ function JobCard({
   preparing: boolean
 }) {
   return (
-    <article className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5 shadow-sm">
+    <article className="panel p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link to={`/jobs/${job.id}`} className="text-lg font-semibold hover:underline">
@@ -243,16 +279,10 @@ function JobCard({
           LPA: {job.lpa_min ?? '—'}–{job.lpa_max ?? '—'} ({job.lpa_fit_status ?? 'unknown'})
         </Pill>
         <Pill>{job.user_state}</Pill>
-        {job.canonical_url && job.canonical_url !== 'about:blank' && (
-          <a
-            href={job.canonical_url}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[var(--accent)]"
-          >
-            Original listing
-          </a>
-        )}
+        <ExternalListingLink
+          href={job.canonical_url}
+          className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 font-medium text-[var(--accent)]"
+        />
       </div>
       <p className="mt-3 line-clamp-2 text-sm text-[var(--ink-muted)]">
         {job.match_explanation || job.description_text.slice(0, 180)}
