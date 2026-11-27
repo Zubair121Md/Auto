@@ -1,18 +1,20 @@
-"""Lightweight RAG over profile, resumes, and saved Q&A (no embeddings required).
+"""Lightweight RAG over profile, resumes, knowledge-base docs, and saved Q&A.
 
 Retrieves relevant chunks for a form question and suggests an answer.
-Manual answers are stored in AnswerMemory for reuse.
+Never invents facts — returns needs_manual when evidence is missing.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.config import ROOT_DIR, get_settings
 from app.models.agent import AnswerMemory
 from app.models.candidate import CandidateProfile, Resume
 from app.services.profile_service import get_or_create_profile
@@ -45,6 +47,34 @@ STOP = {
     "where",
 }
 
+# Questions that must not be guessed from resume alone
+SENSITIVE_NEEDS_INPUT = (
+    "salary",
+    "ctc",
+    "expected pay",
+    "compensation",
+    "notice period",
+    "joining date",
+    "available to join",
+    "work authorization",
+    "visa",
+    "sponsorship",
+    "relocat",
+    "shift",
+    "weekend",
+    "gender",
+    "disability",
+    "race",
+    "veteran",
+    "criminal",
+    "background check",
+    "pf ",
+    "uan",
+    "aadhaar",
+    "pan number",
+    "passport",
+)
+
 
 def normalize_question(text: str) -> str:
     cleaned = re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())
@@ -72,6 +102,128 @@ class SuggestResult:
     matched_memory_id: Optional[str] = None
 
 
+def _knowledge_dirs() -> list[Path]:
+    settings = get_settings()
+    return [
+        settings.storage_path / "docs",
+        Path(__file__).resolve().parents[2] / "data" / "knowledge",  # backend/data/knowledge
+        ROOT_DIR / "docs" / "candidate",
+    ]
+
+
+def _split_markdown_sections(text: str) -> list[tuple[str, str]]:
+    """Split markdown into (heading, body) sections."""
+    parts = re.split(r"(?m)^(#{1,3}\s+.+)$", text)
+    sections: list[tuple[str, str]] = []
+    if parts and parts[0].strip():
+        sections.append(("Introduction", parts[0].strip()))
+    i = 1
+    while i < len(parts) - 1:
+        heading = parts[i].lstrip("#").strip()
+        body = parts[i + 1].strip()
+        if body:
+            sections.append((heading, body))
+        i += 2
+    return sections or [("Knowledge base", text[:4000])]
+
+
+def load_knowledge_base_chunks() -> list[Chunk]:
+    chunks: list[Chunk] = []
+    seen_files: set[str] = set()
+    for directory in _knowledge_dirs():
+        if not directory.exists():
+            continue
+        for path in sorted(directory.glob("*.md")):
+            key = path.name.lower()
+            if key in seen_files:
+                continue
+            seen_files.add(key)
+            try:
+                raw = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            for heading, body in _split_markdown_sections(raw):
+                # Keep sections reasonably sized for retrieval
+                for i in range(0, len(body), 1400):
+                    window = body[i : i + 1600].strip()
+                    if not window:
+                        continue
+                    chunks.append(
+                        Chunk(
+                            "knowledge_base",
+                            f"{path.stem}:{heading}"[:120],
+                            window,
+                        )
+                    )
+    return chunks
+
+
+def sync_profile_from_knowledge_base(db: Session) -> CandidateProfile:
+    """Fill empty profile fields from the shipped knowledge base identity section."""
+    profile = get_or_create_profile(db)
+    kb_text = ""
+    for directory in _knowledge_dirs():
+        path = directory / "Zubair_RAG_Candidate_Knowledge_Base.md"
+        if path.exists():
+            try:
+                kb_text = path.read_text(encoding="utf-8")
+                break
+            except OSError:
+                continue
+    if not kb_text:
+        return profile
+
+    def _field(label: str) -> str:
+        m = re.search(rf"(?im)^[-*]?\s*{label}\s*:\s*(.+)$", kb_text)
+        return (m.group(1).strip() if m else "").strip()
+
+    changed = False
+    name = _field("Name")
+    email = _field("Email")
+    phone = _field("Phone")
+    location = _field("Location")
+    linkedin = _field("LinkedIn")
+    github = _field("GitHub")
+
+    summary_m = re.search(
+        r"(?is)##\s*3\.\s*Professional positioning.*?Summary:\s*(.+?)(?:\n##|\Z)",
+        kb_text,
+    )
+    summary = (summary_m.group(1).strip() if summary_m else "")[:4000]
+
+    if name and (not profile.full_name or profile.full_name.lower() in {"candidate", "user", "test"}):
+        profile.full_name = name
+        changed = True
+    if email and not profile.email:
+        profile.email = email
+        changed = True
+    if phone and not profile.phone:
+        profile.phone = phone
+        changed = True
+    if location and not profile.city:
+        profile.city = location.split(",")[0].strip()
+        changed = True
+    if summary and not (profile.professional_summary or "").strip():
+        profile.professional_summary = summary
+        changed = True
+
+    prefs = dict(profile.preferences_json or {})
+    if linkedin and not prefs.get("linkedin_url"):
+        prefs["linkedin_url"] = linkedin
+        changed = True
+    if github and not prefs.get("github_url"):
+        prefs["github_url"] = github
+        changed = True
+    if prefs != (profile.preferences_json or {}):
+        profile.preferences_json = prefs
+        changed = True
+
+    if changed:
+        db.commit()
+        db.refresh(profile)
+    return profile
+
+
 def build_knowledge_chunks(db: Session, profile: CandidateProfile) -> list[Chunk]:
     chunks: list[Chunk] = []
     basic = (
@@ -92,13 +244,18 @@ def build_knowledge_chunks(db: Session, profile: CandidateProfile) -> list[Chunk
         chunks.append(Chunk("profile", "Skills", skills))
 
     for exp in profile.experiences or []:
-        bullets = "\n".join(f"- {b.text}" for b in (exp.bullets or []))
+        title = getattr(exp, "job_title", None) or getattr(exp, "title", "") or ""
+        org = getattr(exp, "organization", "") or ""
+        bullets = "\n".join(
+            f"- {getattr(b, 'bullet_text', None) or getattr(b, 'text', '')}"
+            for b in (exp.bullets or [])
+        )
         text = (
-            f"{exp.title} at {exp.organization}\n"
+            f"{title} at {org}\n"
             f"{exp.start_date} – {exp.end_date or 'present'}\n"
             f"{exp.description or ''}\n{bullets}"
         )
-        chunks.append(Chunk("experience", f"{exp.title} @ {exp.organization}", text[:3000]))
+        chunks.append(Chunk("experience", f"{title} @ {org}", text[:3000]))
 
     prefs = profile.preferences_json or {}
     if prefs:
@@ -110,9 +267,9 @@ def build_knowledge_chunks(db: Session, profile: CandidateProfile) -> list[Chunk
             for i in range(0, min(len(text), 12000), 800):
                 window = text[i : i + 900].strip()
                 if window:
-                    chunks.append(
-                        Chunk("resume", f"Resume:{resume.label}", window)
-                    )
+                    chunks.append(Chunk("resume", f"Resume:{resume.label}", window))
+
+    chunks.extend(load_knowledge_base_chunks())
 
     memories = (
         db.query(AnswerMemory)
@@ -141,7 +298,15 @@ def _score(question: str, chunk: Chunk) -> float:
     if not c:
         return 0.0
     overlap = len(q & c)
-    return overlap / max(len(q), 1)
+    score = overlap / max(len(q), 1)
+    # Prefer grounded knowledge base / resume over noisy prefs
+    if chunk.source == "knowledge_base":
+        score *= 1.25
+    elif chunk.source == "resume":
+        score *= 1.1
+    elif chunk.source == "answer_memory":
+        score *= 1.35
+    return score
 
 
 def retrieve(
@@ -162,7 +327,6 @@ def find_exact_memory(
     norm = normalize_question(question)
     if not norm:
         return None
-    # exact normalized match
     hit = (
         db.query(AnswerMemory)
         .filter(
@@ -173,7 +337,6 @@ def find_exact_memory(
     )
     if hit:
         return hit
-    # fuzzy: high token overlap
     qtok = _tokens(question)
     best: Optional[AnswerMemory] = None
     best_score = 0.0
@@ -191,26 +354,80 @@ def find_exact_memory(
     return None
 
 
+def _guided_draft(question: str, hits: list[tuple[Chunk, float]], profile: CandidateProfile) -> str:
+    """Compose a short truthful draft for common open-ended prompts."""
+    q = question.lower()
+    kb_bits = [c.text for c, _ in hits if c.source in {"knowledge_base", "resume", "experience", "profile"}]
+    joined = "\n".join(kb_bits)[:2500]
+
+    if any(k in q for k in ("tell me about yourself", "about yourself", "introduce yourself", "self introduction")):
+        summary = (profile.professional_summary or "").strip()
+        if summary:
+            return summary[:700]
+        if "Summary:" in joined:
+            return joined.split("Summary:", 1)[-1].strip()[:700]
+        return joined[:500]
+
+    if "why" in q and ("company" in q or "role" in q or "position" in q or "interested" in q):
+        # Keep grounded: connect skills from KB, no invented company flattery
+        skills = ", ".join(s.name for s in (profile.skills or [])[:12])
+        base = (
+            f"I am interested because this role aligns with my background in Python, "
+            f"backend systems, and business analytics"
+            f"{f' ({skills})' if skills else ''}. "
+            "I have built data-driven applications and worked with stakeholders to turn "
+            "requirements into working features. I would contribute those skills while "
+            "learning the team's domain."
+        )
+        return base[:700]
+
+    if "python" in q and ("experience" in q or "years" in q or "work" in q):
+        for c, _ in hits:
+            if "python" in c.text.lower() and c.source in {"knowledge_base", "experience", "resume"}:
+                return c.text.strip()[:700]
+        return (
+            "I develop Python-based business applications and backend systems at MIA Solutions, "
+            "including FastAPI services, data pipelines, and reconciliation workflows. "
+            "I also completed an AI internship at Corizo focused on Python ML workflows."
+        )[:700]
+
+    if "sql" in q:
+        return (
+            "I work with SQL databases for extraction, cleaning, transformation, validation, "
+            "and application data operations — including invoice ingestion and reconciliation "
+            "workflows in Python/FastAPI systems. I do not invent specific query volumes or "
+            "years of experience beyond what is on my resume."
+        )[:700]
+
+    # Default: top chunk, cleaned
+    draft = hits[0][0].text.strip()
+    if len(draft) > 600:
+        draft = draft[:600].rsplit(" ", 1)[0] + "…"
+    return draft
+
+
 def suggest_answer(db: Session, question: str) -> SuggestResult:
-    profile = get_or_create_profile(db)
+    profile = sync_profile_from_knowledge_base(db)
     q_lower = question.lower().strip()
 
-    # Direct profile field shortcuts
     field_map = [
-        (("full name", "your name", "candidate name"), profile.full_name),
+        (("full name", "your name", "candidate name", "legal name"), profile.full_name),
         (("email", "e-mail"), profile.email),
         (("phone", "mobile", "contact number"), profile.phone or ""),
-        (("city", "current location", "where do you live"), profile.city or ""),
+        (("city", "current location", "where do you live", "current city"), profile.city or ""),
+        (("linkedin",), (profile.preferences_json or {}).get("linkedin_url", "")),
+        (("github",), (profile.preferences_json or {}).get("github_url", "")),
     ]
     for keys, value in field_map:
         if value and any(k in q_lower for k in keys):
             return SuggestResult(
-                answer=value,
+                answer=str(value),
                 confidence=0.95,
                 needs_manual=False,
                 sources=[{"source": "profile", "title": "Direct field"}],
             )
 
+    # Saved answers win (including salary/notice you explicitly confirmed)
     mem = find_exact_memory(db, profile.id, question)
     if mem:
         mem.times_used += 1
@@ -223,9 +440,23 @@ def suggest_answer(db: Session, question: str) -> SuggestResult:
             matched_memory_id=str(mem.id),
         )
 
-    hits = retrieve(db, profile, question, top_k=4)
+    # Sensitive / legal — never invent when no saved answer
+    if any(k in q_lower for k in SENSITIVE_NEEDS_INPUT):
+        return SuggestResult(
+            answer="",
+            confidence=0.0,
+            needs_manual=True,
+            sources=[{"source": "policy", "title": "NEEDS_CANDIDATE_INPUT"}],
+        )
+
+    hits = retrieve(db, profile, question, top_k=5)
     sources = [
-        {"source": c.source, "title": c.title, "score": round(s, 2), "snippet": c.text[:220]}
+        {
+            "source": c.source,
+            "title": c.title,
+            "score": round(s, 2),
+            "snippet": c.text[:220],
+        }
         for c, s in hits
     ]
     if not hits:
@@ -236,26 +467,24 @@ def suggest_answer(db: Session, question: str) -> SuggestResult:
             sources=[],
         )
 
-    # Compose a short suggested answer from top chunks (extractive)
     top_chunk, top_score = hits[0]
     if top_chunk.source == "answer_memory" and "Answer:" in top_chunk.text:
         ans = top_chunk.text.split("Answer:", 1)[-1].strip()
         return SuggestResult(
             answer=ans,
-            confidence=min(0.85, 0.4 + top_score * 0.4),
-            needs_manual=top_score < 0.5,
+            confidence=min(0.9, 0.45 + top_score * 0.4),
+            needs_manual=top_score < 0.45,
             sources=sources,
         )
 
-    # For open-ended questions, offer summary from profile/resume as draft
-    draft = top_chunk.text.strip()
-    if len(draft) > 600:
-        draft = draft[:600].rsplit(" ", 1)[0] + "…"
-    confidence = min(0.75, 0.25 + top_score * 0.35)
+    draft = _guided_draft(question, hits, profile)
+    confidence = min(0.82, 0.3 + top_score * 0.4)
+    if top_chunk.source == "knowledge_base":
+        confidence = min(0.88, confidence + 0.1)
     return SuggestResult(
         answer=draft,
         confidence=confidence,
-        needs_manual=confidence < 0.55,
+        needs_manual=confidence < 0.5,
         sources=sources,
     )
 
@@ -322,7 +551,7 @@ def build_apply_packet(db: Session, application_id: UUID) -> dict[str, Any]:
     from app.models.application import Application
     from app.models.job import Job
 
-    profile = get_or_create_profile(db)
+    profile = sync_profile_from_knowledge_base(db)
     app = (
         db.query(Application)
         .filter(
@@ -343,6 +572,7 @@ def build_apply_packet(db: Session, application_id: UUID) -> dict[str, Any]:
         )
 
     memories = list_answers(db, limit=50)
+    kb_chunks = load_knowledge_base_chunks()
     return {
         "application_id": str(app.id),
         "status": app.status,
@@ -383,6 +613,11 @@ def build_apply_packet(db: Session, application_id: UUID) -> dict[str, Any]:
             "label": resume.label if resume else None,
             "storage_path": resume.storage_path if resume else None,
             "original_filename": resume.file_name if resume else None,
+        },
+        "knowledge_base": {
+            "loaded": len(kb_chunks) > 0,
+            "chunk_count": len(kb_chunks),
+            "files": sorted({c.title.split(":")[0] for c in kb_chunks}),
         },
         "saved_answers": [
             {

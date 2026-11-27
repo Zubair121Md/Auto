@@ -42,7 +42,11 @@ class VerifyResultRequest(BaseModel):
 
 @router.post("/answers/suggest", response_model=SuggestAnswerResponse)
 async def suggest_answer(payload: SuggestAnswerRequest, db: Session = Depends(get_db)):
-    result = await answer_generator.generate_answer(db, payload.question)
+    result = await answer_generator.generate_answer(
+        db,
+        payload.question,
+        job_context=payload.job_context or "",
+    )
     return SuggestAnswerResponse(
         answer=result.get("answer") or "",
         confidence=float(result.get("confidence") or 0),

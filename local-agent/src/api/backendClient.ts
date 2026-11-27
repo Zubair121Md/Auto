@@ -65,10 +65,10 @@ export type AgentTask = {
 export const api = {
   packet: (applicationId: string) =>
     json<ApplyPacket>(`/api/v1/agent/packet/${applicationId}`),
-  suggest: (question: string) =>
+  suggest: (question: string, jobContext = "") =>
     json<SuggestResult>("/api/v1/agent/answers/suggest", {
       method: "POST",
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, job_context: jobContext }),
     }),
   saveAnswer: (question: string, answer: string, applicationId?: string) =>
     json("/api/v1/agent/answers", {

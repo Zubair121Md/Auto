@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class SuggestAnswerRequest(BaseModel):
     question: str
+    job_context: str = ""
 
 
 class SuggestAnswerResponse(BaseModel):

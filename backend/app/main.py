@@ -19,6 +19,21 @@ async def lifespan(_: FastAPI):
     (settings.storage_path / "resumes").mkdir(exist_ok=True)
     (settings.storage_path / "generated_resumes").mkdir(exist_ok=True)
     (settings.storage_path / "cover_letters").mkdir(exist_ok=True)
+    (settings.storage_path / "docs").mkdir(exist_ok=True)
+    # Ensure shipped candidate knowledge base is available under storage/docs
+    try:
+        from pathlib import Path
+        import shutil
+
+        shipped = Path(__file__).resolve().parents[1] / "data" / "knowledge"
+        dest = settings.storage_path / "docs"
+        if shipped.exists():
+            for md in shipped.glob("*.md"):
+                target = dest / md.name
+                if not target.exists() or md.stat().st_mtime > target.stat().st_mtime:
+                    shutil.copy2(md, target)
+    except Exception:  # noqa: BLE001
+        pass
     start_scheduler()
     try:
         yield

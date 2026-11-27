@@ -1,7 +1,8 @@
 """AI-assisted answer generation with RAG fallback.
 
 Uses OpenAI when OPENAI_API_KEY / ai_provider=openai is configured.
-Otherwise returns RAG extractive suggestions (never fabricates credentials).
+Otherwise returns RAG extractive suggestions grounded in the knowledge base.
+Never fabricates credentials, salary, visa, or legal declarations.
 """
 
 from __future__ import annotations
@@ -15,9 +16,14 @@ from app.services import rag_memory
 
 
 SYSTEM = (
-    "You write truthful job-application answers using ONLY the provided candidate context. "
-    "Never invent employers, degrees, metrics, or skills. If context is insufficient, "
-    "say NEEDS_USER and ask a short clarifying question. Keep answers concise."
+    "You are a careful job application assistant for Zubair Md Ishaq. "
+    "Use ONLY the provided candidate context (resume + knowledge base + saved answers). "
+    "The job description is employer requirements, not evidence the candidate has those skills. "
+    "Never invent employers, titles, dates, degrees, metrics, certifications, salary, "
+    "notice period, visa/work authorization, relocation, or legal declarations. "
+    "Distinguish employment, internship, research, and project experience. "
+    "If a fact is missing or ambiguous, reply exactly: NEEDS_USER: <what to ask>. "
+    "Write concise, natural answers. No keyword stuffing. Candidate must review before submit."
 )
 
 
@@ -40,7 +46,6 @@ async def generate_answer(
             "generator": "rag",
         }
 
-    # High-confidence memory hit — skip LLM
     if base.matched_memory_id and base.confidence >= 0.9 and base.answer:
         return {
             "answer": base.answer,
@@ -51,12 +56,31 @@ async def generate_answer(
             "generator": "memory",
         }
 
+    # Already flagged as needs candidate input for sensitive topics
+    if base.needs_manual and not base.answer and any(
+        (s.get("title") == "NEEDS_CANDIDATE_INPUT") for s in (base.sources or [])
+    ):
+        return {
+            "answer": "",
+            "confidence": 0.0,
+            "needs_manual": True,
+            "sources": base.sources,
+            "matched_memory_id": base.matched_memory_id,
+            "generator": "policy",
+        }
+
     context_bits = []
-    for s in base.sources[:4]:
-        context_bits.append(f"[{s.get('source')}] {s.get('title')}: {s.get('snippet', '')}")
+    for s in base.sources[:5]:
+        context_bits.append(
+            f"[{s.get('source')}] {s.get('title')}: {s.get('snippet', '')}"
+        )
     if not context_bits and base.answer:
         context_bits.append(base.answer)
-    context = "\n".join(context_bits)[:6000]
+    # Always include a fresh KB pull for identity/positioning
+    for chunk in rag_memory.load_knowledge_base_chunks()[:6]:
+        if "identity" in chunk.title.lower() or "positioning" in chunk.title.lower() or "experience" in chunk.title.lower():
+            context_bits.append(f"[knowledge_base] {chunk.title}: {chunk.text[:400]}")
+    context = "\n".join(context_bits)[:7000]
 
     try:
         import httpx
@@ -74,7 +98,7 @@ async def generate_answer(
                         {
                             "role": "user",
                             "content": (
-                                f"Job context:\n{job_context[:2000]}\n\n"
+                                f"Job context:\n{(job_context or '')[:2000]}\n\n"
                                 f"Candidate context:\n{context}\n\n"
                                 f"Application question:\n{question}\n\n"
                                 "Write the answer only (or NEEDS_USER: ...)."
@@ -93,11 +117,9 @@ async def generate_answer(
             )
         needs = content.upper().startswith("NEEDS_USER") or not content
         answer = "" if needs else content
-        if needs and ":" in content:
-            answer = ""
         return {
             "answer": answer or base.answer,
-            "confidence": 0.35 if needs else 0.8,
+            "confidence": 0.35 if needs else 0.85,
             "needs_manual": needs,
             "sources": base.sources,
             "matched_memory_id": base.matched_memory_id,

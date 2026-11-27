@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { ApplicationReviewPanel } from '../components/ApplicationReviewPanel'
+import { BrowserAgentStatus } from '../components/BrowserAgentStatus'
 import {
   approveApplication,
   createAssistTask,
@@ -19,6 +20,7 @@ export function ApplicationWorkspacePage() {
     queryKey: ['application-review', applicationId],
     queryFn: () => fetchApplicationReview(applicationId),
     enabled: Boolean(applicationId),
+    refetchInterval: 5_000,
   })
 
   const app = (apps.data ?? []).find((a) => a.id === applicationId)
@@ -38,6 +40,15 @@ export function ApplicationWorkspacePage() {
   const manualAnswers = Array.isArray(agentResult.manualAnswers)
     ? (agentResult.manualAnswers as { question?: string; answer?: string }[])
     : []
+  const skipped = Array.isArray(agentResult.notes)
+    ? agentResult.notes.map(String).filter((n) => n.toLowerCase().includes('needs you') || n.toLowerCase().includes('skip'))
+    : []
+  const pausedAt = typeof agentResult.paused_at === 'string' ? agentResult.paused_at : ''
+  const steps = typeof agentResult.steps === 'number' ? agentResult.steps : null
+  const kb = (review.data?.packet?.knowledge_base || {}) as {
+    loaded?: boolean
+    chunk_count?: number
+  }
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['applications'] })
@@ -62,6 +73,8 @@ export function ApplicationWorkspacePage() {
     return <p className="text-sm text-[var(--warn)]">Missing application id.</p>
   }
 
+  const readyForSubmit = filled.length > 0 && (pausedAt === 'submit' || payload.agent_stage === 'AWAITING_YOUR_SUBMIT')
+
   return (
     <section className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -79,12 +92,13 @@ export function ApplicationWorkspacePage() {
             {String(payload.company_name || job.company || '')}
             {app ? ` · ${app.status}` : ''}
             {payload.agent_stage ? ` · ${String(payload.agent_stage)}` : ''}
+            {steps != null ? ` · ${steps} step(s)` : ''}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {formUrl && (
             <a href={formUrl} target="_blank" rel="noreferrer" className="btn-primary">
-              {filled.length ? 'Open company form' : 'Open listing (click Apply)'}
+              {readyForSubmit ? 'Open form to Submit' : 'Open listing / apply page'}
             </a>
           )}
           <Link to="/agent" className="btn-secondary">
@@ -94,32 +108,38 @@ export function ApplicationWorkspacePage() {
       </div>
 
       <p className="panel px-4 py-3 text-sm text-[var(--ink-muted)]">
-        {filled.length
-          ? 'Local agent filled fields and paused before submit. Open the company form, review, then submit yourself.'
+        {readyForSubmit
+          ? 'Local agent filled the form and stopped at Submit. Use the Chromium window on your Mac (or Open form) to review and click Submit yourself.'
           : typeof payload.message === 'string' && payload.message
             ? payload.message
-            : 'If assist shows “Filled” but nothing appears here, it likely stopped on the job description. Open the listing, click Apply, then re-queue Run local assist.'}
+            : 'Filling happens in a visible Chromium window on your Mac — not inside this page. Stripe/Greenhouse/Lever block embedding, so there is no iframe here.'}
       </p>
 
-      {formUrl && (
-        <div className="overflow-hidden rounded-[var(--radius)] border border-[var(--line)] bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-2 text-sm">
-            <span className="truncate text-[var(--ink-muted)]">{formUrl}</span>
+      <BrowserAgentStatus />
+
+      <div className="panel p-5">
+        <h2 className="text-lg font-semibold">How assist works</h2>
+        <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-[var(--ink-muted)]">
+          <li>Queue local fill — worker opens the real company page</li>
+          <li>Clicks Apply, fills fields from your profile + RAG knowledge base</li>
+          <li>Clicks Next / Continue through steps</li>
+          <li>Highlights Submit and pauses — you click Submit</li>
+        </ol>
+        <p className="mt-3 text-xs text-[var(--ink-muted)]">
+          RAG knowledge base:{' '}
+          {kb.loaded
+            ? `loaded (${kb.chunk_count ?? 0} chunks)`
+            : 'not loaded yet — redeploy / check docs/candidate'}
+        </p>
+        {formUrl && (
+          <p className="mt-2 break-all text-xs text-[var(--ink-muted)]">
+            Form / listing URL:{' '}
             <a href={formUrl} target="_blank" rel="noreferrer" className="text-[var(--accent)] underline">
-              Open in new tab
+              {formUrl}
             </a>
-          </div>
-          <iframe
-            title="Company application form"
-            src={formUrl}
-            className="h-[70vh] w-full bg-[var(--paper)]"
-            sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-          />
-          <p className="px-4 py-2 text-xs text-[var(--ink-muted)]">
-            If the frame is blank, the site blocked embedding — use Open company form instead.
           </p>
-        </div>
-      )}
+        )}
+      </div>
 
       {!!filled.length && (
         <div className="panel p-5">
@@ -136,7 +156,7 @@ export function ApplicationWorkspacePage() {
 
       {!!manualAnswers.length && (
         <div className="panel p-5">
-          <h2 className="text-lg font-semibold">Questions & answers</h2>
+          <h2 className="text-lg font-semibold">Questions & answers (RAG)</h2>
           <ul className="mt-3 space-y-3">
             {manualAnswers.map((qa, i) => (
               <li key={i} className="rounded-xl bg-[var(--paper)] px-3 py-2 text-sm">
@@ -145,6 +165,20 @@ export function ApplicationWorkspacePage() {
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {!!skipped.length && (
+        <div className="panel p-5">
+          <h2 className="text-lg font-semibold">Needs your input</h2>
+          <ul className="mt-2 space-y-1 text-sm text-[var(--ink-muted)]">
+            {skipped.slice(0, 12).map((s) => (
+              <li key={s}>· {s}</li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-[var(--ink-muted)]">
+            Answer these on Profile → Answer memory, then re-queue fill.
+          </p>
         </div>
       )}
 
@@ -158,11 +192,11 @@ export function ApplicationWorkspacePage() {
         )}
         <button
           type="button"
-          className="btn-secondary"
+          className="btn-primary"
           disabled={assist.isPending}
           onClick={() => assist.mutate()}
         >
-          {assist.isPending ? 'Queuing…' : 'Queue / re-queue local fill'}
+          {assist.isPending ? 'Queuing…' : 'Queue / re-queue local fill → Submit pause'}
         </button>
         <button type="button" className="btn-secondary" onClick={() => submit.mutate()}>
           I submitted on the company site

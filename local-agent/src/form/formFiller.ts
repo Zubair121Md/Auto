@@ -138,7 +138,15 @@ export async function handleOpenQuestions(
     let suggestion = "";
     let needsManual = true;
     try {
-      const sug = await api.suggest(question);
+      const jobCtx = [
+        packet.job?.title && `Title: ${packet.job.title}`,
+        packet.job?.company && `Company: ${packet.job.company}`,
+        packet.job?.location && `Location: ${packet.job.location}`,
+        packet.job?.description_text && `JD: ${String(packet.job.description_text).slice(0, 1200)}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const sug = await api.suggest(question, jobCtx);
       suggestion = sug.answer || "";
       needsManual = sug.needs_manual || !suggestion;
       console.log(

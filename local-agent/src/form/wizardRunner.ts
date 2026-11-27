@@ -231,26 +231,14 @@ export async function runApplyWizard(
     manualAnswers.push(...report.manualAnswers);
     notes.push(...report.skipped.map((s) => `s${step}:skip ${s}`));
 
-    // Done filling this step — decide Next vs pause at Submit
-    if (await hasSubmitReady(page)) {
-      await highlightSubmit(page);
-      return {
-        filled: [...new Set(filled)],
-        notes,
-        manualAnswers,
-        steps: step,
-        paused_at: "submit",
-        form_opened: true,
-        message: `Filled ${step} step(s) — review the highlighted Submit button and click it yourself.`,
-      };
-    }
-
-    const hasNext =
-      (await findVisibleButton(page, NEXT_SELECTORS, looksLikeNextLabel)) != null;
-    if (hasNext) {
+    // Prefer Next when both exist; otherwise pause at Submit
+    const nextBtn = await findVisibleButton(page, NEXT_SELECTORS, looksLikeNextLabel);
+    if (nextBtn) {
       const clicked = await clickNext(page);
-      if (!clicked) break;
-      // Wait for next step fields
+      if (!clicked) {
+        notes.push(`s${step}:Next click failed`);
+        break;
+      }
       await page
         .locator('input:visible, textarea:visible, select:visible')
         .first()
@@ -259,8 +247,7 @@ export async function runApplyWizard(
       continue;
     }
 
-    // Single-page form: submit may exist even if hasSubmitReady was flaky
-    if ((await visibleCount(page, SUBMIT_SELECTORS)) > 0) {
+    if (await hasSubmitReady(page) || (await visibleCount(page, SUBMIT_SELECTORS)) > 0) {
       await highlightSubmit(page);
       return {
         filled: [...new Set(filled)],
@@ -269,11 +256,11 @@ export async function runApplyWizard(
         steps: step,
         paused_at: "submit",
         form_opened: true,
-        message: `Form filled — Submit is highlighted. Review and click Submit yourself.`,
+        message: `Filled ${step} step(s) — Submit is highlighted. Review and click Submit yourself.`,
       };
     }
 
-    notes.push(`s${step}:no Next/Submit found — pausing`);
+    notes.push(`s${step}:no Next/Submit found — pausing for you`);
     break;
   }
 
