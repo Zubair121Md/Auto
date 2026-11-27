@@ -1,14 +1,12 @@
 /**
  * Parallel local worker:
  * - verify loop: up to VERIFY_PARALLEL posting checks at once (HTTP-first)
- * - assist loop: one form-fill at a time (stops before submit)
- * Both run simultaneously.
+ * - assist loop: Apply → fill → Next… → pause at Submit (never auto-submit)
  */
 import { api, type AgentTask } from "./api/backendClient.js";
 import { getAdapter } from "./adapters/index.js";
-import { pageLooksLikeApplyForm } from "./adapters/applyForm.js";
 import { launchBrowser, launchVerifyBrowser, openUrl } from "./browser/browserManager.js";
-import { handleOpenQuestions } from "./form/formFiller.js";
+import { runApplyWizard } from "./form/wizardRunner.js";
 import { verifyPostingActive, verifyPostingHttp } from "./verify/verifyPosting.js";
 
 const workerId = process.env.WORKER_ID || "local-mac";
@@ -61,60 +59,52 @@ async function processAssist(task: AgentTask) {
   const adapter = getAdapter(url);
   console.log(`ATS adapter: ${adapter.kind}`);
 
-  // Always headed for assist — HEADLESS=true must not hide the apply form.
+  // Always headed for assist — you need to see Next/Submit.
   const { context, page } = await launchBrowser({ headless: false });
   try {
     await openUrl(page, url);
-    if (adapter.openApplyForm) await adapter.openApplyForm(page);
+    const wizard = await runApplyWizard(page, packet as never, adapter);
 
-    const onForm = await pageLooksLikeApplyForm(page);
-    console.log(`On apply form: ${onForm} · url=${page.url()}`);
+    console.log(`[wizard] paused_at=${wizard.paused_at} steps=${wizard.steps}`);
+    console.log("Filled:", wizard.filled);
+    if (wizard.notes.length) console.log("Notes:", wizard.notes.slice(0, 20));
 
-    const fill = onForm
-      ? await adapter.fill(page, packet as never)
-      : { ats: adapter.kind, filled: [] as string[], notes: ["Still on job description — Apply form not opened"] };
-
-    console.log("Filled:", fill.filled);
-    if (fill.notes.length) console.log("Notes:", fill.notes);
-
-    const report = onForm
-      ? await handleOpenQuestions(page, packet as never)
-      : { filled: [] as string[], manualAnswers: [] as string[] };
-
-    const allFilled = [...fill.filled, ...report.filled];
     const finalUrl = page.url();
 
-    if (allFilled.length === 0) {
+    if (wizard.paused_at === "no_form" || wizard.filled.length === 0) {
       await api.updateTask(task.id, {
         status: "needs_user",
         result: {
           ats: adapter.kind,
-          filled: [],
-          notes: fill.notes,
+          filled: wizard.filled,
+          notes: wizard.notes,
+          steps: wizard.steps,
+          paused_at: wizard.paused_at,
           final_url: finalUrl,
           open_form_url: finalUrl,
-          form_opened: onForm,
-          message:
-            "Not filled — still on the job page or no inputs found. Click Apply yourself in the open browser (or Open listing), then re-queue assist from Applications.",
+          form_opened: wizard.form_opened,
+          message: wizard.message,
         },
-        error: "no_fields_filled",
+        error: wizard.paused_at === "no_form" ? "apply_form_not_opened" : "no_fields_filled",
       });
-      console.log("*** NO FIELDS FILLED — browser left open for you ***");
+      console.log("*** NEEDS YOU — browser left open ***");
     } else {
       await api.updateTask(task.id, {
         status: "awaiting_approval",
         result: {
           ats: adapter.kind,
-          filled: allFilled,
-          manualAnswers: report.manualAnswers,
-          notes: fill.notes,
+          filled: wizard.filled,
+          manualAnswers: wizard.manualAnswers,
+          notes: wizard.notes,
+          steps: wizard.steps,
+          paused_at: wizard.paused_at,
           final_url: finalUrl,
           open_form_url: finalUrl,
           form_opened: true,
-          message: "Paused before submit — open form URL in Applications to finish.",
+          message: wizard.message,
         },
       });
-      console.log("*** STOPPED BEFORE SUBMIT — close the browser when done ***");
+      console.log("*** YOUR TURN — click the highlighted Submit when ready ***");
     }
 
     await new Promise<void>((resolve) => context.on("close", () => resolve()));
@@ -167,7 +157,7 @@ async function main() {
   console.log("ApplyPilot local worker (parallel)");
   console.log(`API: ${process.env.BACKEND_API_URL || "http://127.0.0.1:8000"}`);
   console.log(`Worker id: ${workerId} · verify parallel=${VERIFY_PARALLEL}`);
-  console.log("Assist opens a visible browser (headed) even if HEADLESS=true in .env");
+  console.log("Assist: Apply → fill → Next… → pause at Submit (never auto-submits)");
   await api.registerWorker(workerId, process.platform);
   console.log("Registered. Verify + assist loops running together.\n");
 

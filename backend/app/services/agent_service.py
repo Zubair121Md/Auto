@@ -455,7 +455,7 @@ def _task_activity_row(task: AgentTask) -> dict[str, Any]:
     if task.status == "running" and task.task_type == "assist_apply":
         status_label = "Opening apply form & filling…"
     elif task.status == "awaiting_approval" and really_filled:
-        status_label = "Filled — waiting for you to submit"
+        status_label = "Ready for you — click Submit in the browser"
     elif task.status == "awaiting_approval" and not really_filled:
         status_label = "Not filled — open listing & click Apply"
     elif task.status == "needs_user":

@@ -85,13 +85,20 @@ async function askHuman(question: string, suggestion: string): Promise<string> {
   return trimmed || suggestion;
 }
 
+export type OpenQuestionOpts = {
+  /** When false (LaunchAgent worker), never block on stdin — use RAG/memory only. */
+  interactive?: boolean;
+};
+
 /**
  * Detect unlabeled textareas / long text inputs and use RAG + manual save.
  */
 export async function handleOpenQuestions(
   page: Page,
-  packet: ApplyPacket
+  packet: ApplyPacket,
+  opts: OpenQuestionOpts = {}
 ): Promise<FillReport> {
+  const interactive = opts.interactive !== false && Boolean(process.stdin.isTTY);
   const report: FillReport = { filled: [], skipped: [], manualAnswers: [] };
   const textareas = page.locator("textarea:visible");
   const count = await textareas.count();
@@ -105,7 +112,7 @@ export async function handleOpenQuestions(
     let labelText = aria || placeholder || name || id;
     try {
       // String-only evaluate — Function args get tsx `__name` and crash in the page VM
-      const labelled = await area.evaluate(`(el) => {
+      const labelled = (await area.evaluate(`(el) => {
           const eid = el.getAttribute("id");
           if (eid) {
             const lab = document.querySelector('label[for="' + CSS.escape(eid) + '"]');
@@ -113,7 +120,7 @@ export async function handleOpenQuestions(
           }
           const parentLabel = el.closest("label");
           return (parentLabel && parentLabel.textContent ? parentLabel.textContent.trim() : "") || "";
-        }`);
+        }`)) as string;
       if (labelled) labelText = labelled;
     } catch {
       /* ignore */
@@ -148,15 +155,18 @@ export async function handleOpenQuestions(
     }
 
     let answer = suggestion;
-    if (needsManual || !suggestion) {
+    if ((needsManual || !suggestion) && interactive) {
       answer = await askHuman(question, suggestion);
       if (answer) {
         await api.saveAnswer(question, answer, packet.application_id);
         report.manualAnswers.push({ question, answer });
         console.log("Saved answer to memory for future applications.");
       }
-    } else {
+    } else if (suggestion) {
       console.log(`Auto-filling from memory/docs: ${question.slice(0, 50)}`);
+    } else {
+      report.skipped.push(`${question} (needs you)`);
+      continue;
     }
 
     if (answer) {
