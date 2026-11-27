@@ -3,6 +3,7 @@ import { NavLink, Outlet } from 'react-router-dom'
 const navItems = [
   { to: '/', label: 'Dashboard', end: true },
   { to: '/jobs', label: 'Jobs' },
+  { to: '/portal', label: 'Portal' },
   { to: '/applications', label: 'Applications' },
   { to: '/profile', label: 'Profile' },
   { to: '/resume-studio', label: 'Resumes' },

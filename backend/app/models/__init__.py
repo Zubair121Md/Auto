@@ -9,6 +9,7 @@ from app.models.candidate import (
     Skill,
 )
 from app.models.application import Application, ApplicationEvent, PreferenceMemory
+from app.models.employer import EmployerBoard
 from app.models.job import Job, JobMatch, SourceIntegration
 from app.models.schema_meta import SchemaMeta
 
@@ -26,4 +27,5 @@ __all__ = [
     "Application",
     "ApplicationEvent",
     "PreferenceMemory",
+    "EmployerBoard",
 ]

@@ -1,5 +1,17 @@
 # Deploy ApplyPilot AI (Supabase + Render)
 
+## Employer career pages (500+)
+
+ApplyPilot ships a curated catalog of **Greenhouse / Lever / Ashby boards + RSS feeds**.
+
+1. After deploy, open **Portal** → **Sync employer catalog** (or `POST /api/v1/employers/sync`).
+2. **Crawl next 20 employers** rotates through boards politely (scheduler also runs this).
+3. Extraction + QC run automatically; approve in the Portal queue → **Publish** to live listings.
+
+This uses official ATS APIs and approved feeds — not LinkedIn/Naukri login scraping.
+
+---
+
 ## Security first
 
 You pasted API keys in chat. After deploy works, **rotate** them in Supabase → Project Settings → API Keys.

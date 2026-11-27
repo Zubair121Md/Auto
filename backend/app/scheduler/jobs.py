@@ -11,12 +11,17 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app.core.config import get_settings
 from app.database.session import SessionLocal
-from app.services import job_service
+from app.services import employer_discovery, job_service
 
 logger = logging.getLogger(__name__)
 
 scheduler = BackgroundScheduler()
 _last_run: dict[str, str] = {
+    "status": "idle",
+    "finished_at": "",
+    "detail": "",
+}
+_last_employer_run: dict[str, str] = {
     "status": "idle",
     "finished_at": "",
     "detail": "",
@@ -45,6 +50,7 @@ def get_scheduler_status() -> dict:
         "running": scheduler.running,
         "jobs": jobs,
         "last_run": _last_run,
+        "last_employer_run": _last_employer_run,
     }
 
 
@@ -79,6 +85,34 @@ def _run_continuous_discovery() -> None:
         db.close()
 
 
+def _run_employer_crawl() -> None:
+    settings = get_settings()
+    _last_employer_run["status"] = "running"
+    _last_employer_run["detail"] = "Employer board batch crawl"
+    db = SessionLocal()
+    try:
+        result = asyncio.run(
+            employer_discovery.crawl_employer_batch(
+                db,
+                batch_size=25,
+                query=settings.scheduler_default_query,
+            )
+        )
+        _last_employer_run["status"] = "ok"
+        _last_employer_run["detail"] = (
+            f"boards={result['boards_crawled']} created={result['created']} "
+            f"updated={result['updated']} errors={len(result.get('errors') or [])}"
+        )
+        logger.info("Employer crawl finished: %s", _last_employer_run["detail"])
+    except Exception as exc:  # noqa: BLE001
+        _last_employer_run["status"] = "error"
+        _last_employer_run["detail"] = str(exc)
+        logger.exception("Employer crawl failed")
+    finally:
+        _last_employer_run["finished_at"] = datetime.now(timezone.utc).isoformat()
+        db.close()
+
+
 def start_scheduler() -> None:
     settings = get_settings()
     if not settings.scheduler_enabled:
@@ -96,9 +130,18 @@ def start_scheduler() -> None:
         max_instances=1,
         coalesce=True,
     )
+    # Rotate ~25 employer boards each cycle (covers 500+ over ~a day at 60m)
+    scheduler.add_job(
+        _run_employer_crawl,
+        trigger=IntervalTrigger(minutes=minutes),
+        id="employer_board_crawl",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
     scheduler.start()
     logger.info(
-        "Scheduler started: multi-source every %s minutes (%s)",
+        "Scheduler started: multi-source + employer boards every %s minutes (%s)",
         minutes,
         settings.scheduler_sources,
     )

@@ -23,6 +23,11 @@ export type Job = {
   match_score: number | null
   match_explanation: string | null
   first_seen_at: string
+  portal_status?: string
+  extracted_json?: Record<string, unknown>
+  qc_json?: Record<string, unknown>
+  employer_board_id?: string | null
+  published_at?: string | null
 }
 
 export type SourceIntegration = {

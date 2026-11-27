@@ -102,6 +102,20 @@ class Job(Base):
     raw_source_metadata_json: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict
     )
+    # discovered → qc_pending → pending_approval → published | rejected | qc_failed | expired
+    portal_status: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="discovered", index=True
+    )
+    extracted_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    qc_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    employer_board_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    published_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     matches: Mapped[list["JobMatch"]] = relationship(
         back_populates="job", cascade="all, delete-orphan"

@@ -78,6 +78,39 @@ SOURCE_CATALOG = [
         },
     },
     {
+        "source_name": "ashby",
+        "display_name": "Ashby",
+        "access_method": "official_public_api",
+        "status": "Available",
+        "enabled": True,
+        "base_url": "https://api.ashbyhq.com/posting-api/job-board",
+        "reason": "Public Ashby job-board API across employer boards in the catalog.",
+        "configuration_json": {"continuous": True, "via": "employer_boards"},
+    },
+    {
+        "source_name": "rss",
+        "display_name": "RSS / XML feeds",
+        "access_method": "approved_feeds",
+        "status": "Available",
+        "enabled": True,
+        "base_url": None,
+        "reason": "Approved RSS/Atom/XML job feeds from the employer catalog.",
+        "configuration_json": {"continuous": True, "via": "employer_boards"},
+    },
+    {
+        "source_name": "employer_catalog",
+        "display_name": "Employer career pages (500+)",
+        "access_method": "ats_apis_rss",
+        "status": "Available",
+        "enabled": True,
+        "base_url": None,
+        "reason": (
+            "Curated Greenhouse / Lever / Ashby boards + RSS. Polite batch crawler — "
+            "not LinkedIn/Naukri login scrape."
+        ),
+        "configuration_json": {"boards": 700, "continuous": True},
+    },
+    {
         "source_name": "manual_import",
         "display_name": "Manual URL / paste",
         "access_method": "user_provided",

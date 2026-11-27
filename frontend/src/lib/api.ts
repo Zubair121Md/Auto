@@ -298,3 +298,96 @@ export async function updateApplication(
     }),
   )
 }
+
+export type EmployerStats = {
+  total: number
+  enabled: number
+  by_ats: Record<string, number>
+  last_ok: number
+  last_error: number
+}
+
+export type EmployerBoard = {
+  id: string
+  company_name: string
+  ats_type: string
+  board_token: string
+  career_url: string | null
+  region_hint: string
+  enabled: boolean
+  last_crawled_at: string | null
+  last_status: string
+  last_error: string
+  jobs_found_last_run: number
+  crawl_priority: number
+}
+
+export async function fetchEmployerStats(): Promise<EmployerStats> {
+  return json(await fetch(apiUrl('/api/v1/employers/stats')))
+}
+
+export async function syncEmployers(): Promise<Record<string, number>> {
+  return json(await fetch(apiUrl('/api/v1/employers/sync'), { method: 'POST' }))
+}
+
+export async function fetchEmployers(params: {
+  ats_type?: string
+  region?: string
+  limit?: number
+} = {}): Promise<EmployerBoard[]> {
+  const qs = new URLSearchParams()
+  if (params.ats_type) qs.set('ats_type', params.ats_type)
+  if (params.region) qs.set('region', params.region)
+  qs.set('limit', String(params.limit ?? 50))
+  return json(await fetch(apiUrl(`/api/v1/employers?${qs}`)))
+}
+
+export async function crawlEmployers(payload: {
+  batch_size?: number
+  query?: string
+  region?: string
+  ats_type?: string
+} = {}): Promise<{
+  boards_crawled: number
+  created: number
+  updated: number
+  errors: string[]
+  message: string
+}> {
+  return json(
+    await fetch(apiUrl('/api/v1/employers/crawl'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        batch_size: payload.batch_size ?? 20,
+        query: payload.query ?? 'analyst OR python OR developer OR business',
+        region: payload.region ?? '',
+        ats_type: payload.ats_type ?? '',
+      }),
+    }),
+  )
+}
+
+export async function fetchPortalQueue(): Promise<Job[]> {
+  return json(await fetch(apiUrl('/api/v1/portal/queue')))
+}
+
+export async function fetchPortalListings(status = 'published'): Promise<Job[]> {
+  return json(await fetch(apiUrl(`/api/v1/portal/listings?status=${status}`)))
+}
+
+export async function publishPortalListing(jobId: string): Promise<Job> {
+  return json(
+    await fetch(apiUrl(`/api/v1/portal/listings/${jobId}/publish`), { method: 'POST' }),
+  )
+}
+
+export async function rejectPortalListing(jobId: string, reason = ''): Promise<Job> {
+  return json(
+    await fetch(apiUrl(`/api/v1/portal/listings/${jobId}/reject`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    }),
+  )
+}

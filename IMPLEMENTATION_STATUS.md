@@ -35,5 +35,7 @@ Locations: Jobs UI defaults to **India** (cities + remote aliases). Role tracks 
 - [x] Phase 5–6 learn-from-edits + Applications tracker
 - [x] Phase 7 official APIs (Greenhouse, Lever, Arbeitnow, Adzuna)
 - [x] Phase 8 approval gate (USER_REVIEW → READY_TO_APPLY → SUBMITTED_BY_USER)
+- [x] Employer career pages (500+) — Greenhouse / Lever / Ashby / RSS catalog + batch crawler
+- [x] Extraction + QC + portal approve → publish live listings
 - [ ] Phase 8b Playwright form-fill assist (permitted career pages only — later)
 - [ ] Phase 9 polish / analytics depth

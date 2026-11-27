@@ -56,6 +56,11 @@ class JobOut(BaseModel):
     lpa_fit_explanation: Optional[str] = None
     match_score: Optional[float] = None
     match_explanation: Optional[str] = None
+    portal_status: str = "discovered"
+    extracted_json: dict[str, Any] = Field(default_factory=dict)
+    qc_json: dict[str, Any] = Field(default_factory=dict)
+    employer_board_id: Optional[UUID] = None
+    published_at: Optional[datetime] = None
 
 
 class JobSearchResult(BaseModel):

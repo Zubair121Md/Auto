@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import applications, health, jobs, profile, settings as settings_routes
+from app.api.routes import applications, health, jobs, portal, profile, settings as settings_routes
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.scheduler.jobs import start_scheduler, stop_scheduler
@@ -68,6 +68,7 @@ def create_app() -> FastAPI:
     app.include_router(profile.router)
     app.include_router(jobs.router)
     app.include_router(applications.router)
+    app.include_router(portal.router)
     app.include_router(settings_routes.router)
     return app
 

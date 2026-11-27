@@ -10,10 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.integrations.adzuna import AdzunaAdapter
 from app.integrations.arbeitnow import ArbeitnowAdapter
+from app.integrations.ashby import AshbyAdapter
 from app.integrations.greenhouse import GreenhouseAdapter
 from app.integrations.lever import LeverAdapter
 from app.integrations.manual_import import ManualImportAdapter
 from app.integrations.remotive import RemotiveAdapter
+from app.integrations.rss_feeds import RssFeedAdapter
 from app.integrations.sources_registry import SOURCE_CATALOG, reviewed_at
 from app.models.candidate import CandidateProfile, RoleProfile
 from app.models.job import Job, JobMatch, SourceIntegration
@@ -44,6 +46,8 @@ ADAPTERS = {
     "greenhouse": GreenhouseAdapter,
     "lever": LeverAdapter,
     "adzuna": AdzunaAdapter,
+    "ashby": AshbyAdapter,
+    "rss": RssFeedAdapter,
 }
 
 
@@ -168,7 +172,9 @@ def upsert_normalized_job(
         db.refresh(existing)
         return existing, False
 
-    job = Job(**{k: v for k, v in normalized.items() if hasattr(Job, k)})
+    fields = {k: v for k, v in normalized.items() if hasattr(Job, k)}
+    fields.setdefault("portal_status", "discovered")
+    job = Job(**fields)
     db.add(job)
     db.flush()
     _apply_match(db, job, profile, normalized)

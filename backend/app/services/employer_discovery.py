@@ -1,0 +1,187 @@
+"""Rotate through employer career boards with polite pacing (ATS APIs + RSS)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Optional
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from app.integrations.ashby import AshbyAdapter
+from app.integrations.greenhouse import GreenhouseAdapter
+from app.integrations.lever import LeverAdapter
+from app.integrations.rss_feeds import RssFeedAdapter
+from app.models.employer import EmployerBoard
+from app.models.job import Job
+from app.services import job_service
+from app.services.employer_catalog import sync_employer_catalog
+from app.services.extraction import extract_job_fields
+from app.services.quality_control import apply_qc_to_job
+from app.services.profile_service import get_or_create_profile
+
+
+BATCH_DEFAULT = 25
+
+
+async def crawl_employer_batch(
+    db: Session,
+    *,
+    batch_size: int = BATCH_DEFAULT,
+    query: str = "",
+    region: Optional[str] = None,
+    ats_type: Optional[str] = None,
+) -> dict[str, Any]:
+    if db.query(EmployerBoard).count() == 0:
+        sync_employer_catalog(db)
+
+    q = db.query(EmployerBoard).filter(EmployerBoard.enabled.is_(True))
+    if region:
+        q = q.filter(EmployerBoard.region_hint.ilike(f"%{region}%"))
+    if ats_type:
+        q = q.filter(EmployerBoard.ats_type == ats_type)
+
+    # Prefer never-crawled, then oldest crawl
+    boards = (
+        q.order_by(
+            EmployerBoard.last_crawled_at.asc().nullsfirst(),
+            EmployerBoard.crawl_priority.asc(),
+        )
+        .limit(batch_size)
+        .all()
+    )
+
+    profile = get_or_create_profile(db)
+    created = 0
+    updated = 0
+    errors: list[str] = []
+    per_board: list[dict[str, Any]] = []
+
+    for board in boards:
+        try:
+            records = await _fetch_board(board, query=query, limit=15)
+            board_created = 0
+            board_updated = 0
+            for raw in records:
+                raw["company_name"] = raw.get("company_name") or board.company_name
+                raw.setdefault("source_metadata", {})
+                raw["source_metadata"]["employer_board_id"] = str(board.id)
+                raw["source_metadata"]["ats_type"] = board.ats_type
+                normalized_ingest = job_service._ingest_records(db, profile, [raw])  # noqa: SLF001
+                board_created += normalized_ingest["created"]
+                board_updated += normalized_ingest["updated"]
+                for job in normalized_ingest["jobs"]:
+                    _enrich_and_qc(db, job, board.id)
+
+            created += board_created
+            updated += board_updated
+            board.last_crawled_at = datetime.now(timezone.utc)
+            board.jobs_found_last_run = board_created + board_updated
+            board.last_status = "ok" if (board_created + board_updated) else "empty"
+            board.last_error = ""
+            per_board.append(
+                {
+                    "company": board.company_name,
+                    "ats": board.ats_type,
+                    "created": board_created,
+                    "updated": board_updated,
+                    "status": board.last_status,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            board.last_crawled_at = datetime.now(timezone.utc)
+            board.last_status = "error"
+            board.last_error = str(exc)[:400]
+            board.jobs_found_last_run = 0
+            errors.append(f"{board.company_name}: {exc}")
+            per_board.append(
+                {
+                    "company": board.company_name,
+                    "ats": board.ats_type,
+                    "created": 0,
+                    "updated": 0,
+                    "status": "error",
+                    "error": str(exc)[:200],
+                }
+            )
+        db.commit()
+
+    return {
+        "boards_crawled": len(boards),
+        "created": created,
+        "updated": updated,
+        "errors": errors[:20],
+        "per_board": per_board,
+        "message": f"Crawled {len(boards)} employer boards",
+    }
+
+
+async def _fetch_board(
+    board: EmployerBoard, *, query: str, limit: int
+) -> list[dict]:
+    ats = board.ats_type
+    if ats == "greenhouse":
+        adapter = GreenhouseAdapter()
+        return list(
+            await adapter.search_jobs(
+                {"query": query, "limit": limit, "boards": [board.board_token]}
+            )
+        )
+    if ats == "lever":
+        adapter = LeverAdapter()
+        return list(
+            await adapter.search_jobs(
+                {"query": query, "limit": limit, "companies": [board.board_token]}
+            )
+        )
+    if ats == "ashby":
+        adapter = AshbyAdapter()
+        return list(
+            await adapter.search_jobs(
+                {"query": query, "limit": limit, "boards": [board.board_token]}
+            )
+        )
+    if ats in {"rss", "career_xml"}:
+        adapter = RssFeedAdapter()
+        return list(
+            await adapter.search_jobs(
+                {
+                    "query": query,
+                    "limit": limit,
+                    "feeds": [board.board_token],
+                    "company_name": board.company_name,
+                }
+            )
+        )
+    return []
+
+
+def _enrich_and_qc(db: Session, job: Job, employer_board_id: UUID) -> None:
+    extracted = extract_job_fields(
+        {
+            "job_title": job.job_title,
+            "location": job.location,
+            "description_text": job.description_text,
+            "experience_min": job.experience_min,
+            "experience_max": job.experience_max,
+            "work_mode": job.work_mode,
+            "lpa_min": job.lpa_min,
+            "lpa_max": job.lpa_max,
+        }
+    )
+    job.extracted_json = extracted
+    job.employer_board_id = employer_board_id
+    if extracted.get("experience_min") is not None:
+        job.experience_min = extracted["experience_min"]
+    if extracted.get("experience_max") is not None:
+        job.experience_max = extracted["experience_max"]
+    if extracted.get("work_mode") and job.work_mode in {"unknown", "", None}:
+        job.work_mode = extracted["work_mode"]
+    if extracted.get("lpa_min") is not None and job.lpa_min is None:
+        job.lpa_min = extracted["lpa_min"]
+    if extracted.get("lpa_max") is not None and job.lpa_max is None:
+        job.lpa_max = extracted["lpa_max"]
+    if job.portal_status in {None, "", "discovered"}:
+        job.portal_status = "qc_pending"
+    apply_qc_to_job(db, job)
+    db.add(job)
