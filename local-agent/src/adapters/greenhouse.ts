@@ -7,16 +7,18 @@ export const greenhouseAdapter: AtsAdapter = {
   match: (url) =>
     /greenhouse\.io/i.test(url) || /boards\.greenhouse/i.test(url) || /grnh\.se/i.test(url),
   async openApplyForm(page) {
-    let ok = await openApplyFormAndWait(page);
-    if (!ok) {
+    let result = await openApplyFormAndWait(page);
+    if (!result.opened) {
       const base = page.url().split("#")[0];
       if (/greenhouse|grnh\.se/i.test(base)) {
         await page.goto(`${base}#app`, { waitUntil: "domcontentloaded" }).catch(() => undefined);
         await page.waitForTimeout(1000);
-        ok = await pageLooksLikeApplyForm(page);
-        if (!ok) await openApplyFormAndWait(page);
+        if (!(await pageLooksLikeApplyForm(page))) {
+          result = await openApplyFormAndWait(page);
+        }
       }
     }
+    return result.page;
   },
   async fill(page, packet) {
     return fillMapped(page, packet, "greenhouse");

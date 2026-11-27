@@ -18,7 +18,10 @@ export type FillResult = {
 export type AtsAdapter = {
   kind: AtsKind;
   match(url: string): boolean;
-  /** Optional: click through to the apply form. */
-  openApplyForm?(page: Page): Promise<void>;
+  /**
+   * Optional: click through to the apply form.
+   * May return a different Page if the ATS opens a popup/tab.
+   */
+  openApplyForm?(page: Page): Promise<void | Page>;
   fill(page: Page, packet: ApplyPacket): Promise<FillResult>;
 };

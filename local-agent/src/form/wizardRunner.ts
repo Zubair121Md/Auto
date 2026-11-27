@@ -192,19 +192,30 @@ export async function runApplyWizard(
   const notes: string[] = [];
   const manualAnswers: { question: string; answer: string }[] = [];
 
-  if (adapter.openApplyForm) await adapter.openApplyForm(page);
-  else await openApplyFormAndWait(page);
-
-  let formOpened = await pageLooksLikeApplyForm(page);
-  console.log(`[wizard] Form open=${formOpened} url=${page.url()}`);
-
-  if (!formOpened) {
-    // One more Apply attempt (JD → form)
-    await openApplyFormAndWait(page);
-    formOpened = await pageLooksLikeApplyForm(page);
+  // Always use shared Apply click (handles Ashby popup + "Apply for this Job/role")
+  let active = page;
+  let opened = await pageLooksLikeApplyForm(active);
+  if (!opened) {
+    const first = await openApplyFormAndWait(active);
+    active = first.page;
+    opened = first.opened;
+  }
+  if (!opened) {
+    // Adapter-specific fallback, then one more shared pass
+    if (adapter.openApplyForm) {
+      const maybe = await adapter.openApplyForm(active);
+      if (maybe && typeof maybe === "object" && "url" in maybe) {
+        active = maybe as Page;
+      }
+    }
+    const second = await openApplyFormAndWait(active);
+    active = second.page;
+    opened = second.opened;
   }
 
-  if (!formOpened) {
+  console.log(`[wizard] Form open=${opened} url=${active.url()}`);
+
+  if (!opened) {
     return {
       filled: [],
       notes: ["Could not open Apply form from job page"],
@@ -213,33 +224,33 @@ export async function runApplyWizard(
       paused_at: "no_form",
       form_opened: false,
       message:
-        "Could not reach the application form. Click Apply in the open browser, then re-queue assist.",
+        "Could not reach the application form. Click Apply / Apply for this job in the open browser, then re-queue assist.",
     };
   }
 
   for (let step = 1; step <= MAX_STEPS; step++) {
     console.log(`[wizard] Step ${step}/${MAX_STEPS}`);
 
-    const fill = await adapter.fill(page, packet);
+    const fill = await adapter.fill(active, packet);
     filled.push(...fill.filled);
     notes.push(...fill.notes.map((n) => `s${step}:${n}`));
 
-    filled.push(...(await tryUploadResume(page, packet)));
+    filled.push(...(await tryUploadResume(active, packet)));
 
-    const report = await handleOpenQuestions(page, packet, { interactive: false });
+    const report = await handleOpenQuestions(active, packet, { interactive: false });
     filled.push(...report.filled);
     manualAnswers.push(...report.manualAnswers);
     notes.push(...report.skipped.map((s) => `s${step}:skip ${s}`));
 
     // Prefer Next when both exist; otherwise pause at Submit
-    const nextBtn = await findVisibleButton(page, NEXT_SELECTORS, looksLikeNextLabel);
+    const nextBtn = await findVisibleButton(active, NEXT_SELECTORS, looksLikeNextLabel);
     if (nextBtn) {
-      const clicked = await clickNext(page);
+      const clicked = await clickNext(active);
       if (!clicked) {
         notes.push(`s${step}:Next click failed`);
         break;
       }
-      await page
+      await active
         .locator('input:visible, textarea:visible, select:visible')
         .first()
         .waitFor({ timeout: 10_000 })
@@ -247,8 +258,8 @@ export async function runApplyWizard(
       continue;
     }
 
-    if (await hasSubmitReady(page) || (await visibleCount(page, SUBMIT_SELECTORS)) > 0) {
-      await highlightSubmit(page);
+    if (await hasSubmitReady(active) || (await visibleCount(active, SUBMIT_SELECTORS)) > 0) {
+      await highlightSubmit(active);
       return {
         filled: [...new Set(filled)],
         notes,
@@ -264,7 +275,7 @@ export async function runApplyWizard(
     break;
   }
 
-  await highlightSubmit(page);
+  await highlightSubmit(active);
   const anyFilled = filled.length > 0;
   return {
     filled: [...new Set(filled)],

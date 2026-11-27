@@ -20,7 +20,11 @@ INDIA_CITIES: list[dict[str, str | list[str]]] = [
     },
     {"key": "kolkata", "label": "Kolkata", "tokens": ["kolkata", "calcutta", "west bengal"]},
     {"key": "ahmedabad", "label": "Ahmedabad", "tokens": ["ahmedabad", "gujarat"]},
-    {"key": "remote_india", "label": "Remote (India)", "tokens": ["remote", "work from home", "wfh", "india"]},
+    {
+        "key": "remote_india",
+        "label": "Remote (India)",
+        "tokens": ["remote india", "india remote", "remote - india", "remote, india"],
+    },
 ]
 
 DEFAULT_SELECTED_CITIES = ["hyderabad", "bangalore"]
@@ -53,6 +57,37 @@ INDIA_ANY_TOKENS = [
     "mysuru",
 ]
 
+# Explicit non-India geo markers (Remote - US, United Kingdom, etc.)
+FOREIGN_LOCATION_MARKERS = [
+    "united states",
+    "u.s.a",
+    "u.s.",
+    " usa",
+    "usa ",
+    "- us",
+    " us ",
+    "remote - us",
+    "remote-us",
+    "remote, us",
+    "remote us",
+    "us only",
+    "us-only",
+    "north america",
+    "united kingdom",
+    " u.k",
+    " uk",
+    "uk only",
+    "europe",
+    "emea",
+    "canada",
+    "australia",
+    "germany",
+    "france",
+    "netherlands",
+    "singapore only",
+    "apac only",
+]
+
 
 def city_tokens(keys: list[str]) -> list[str]:
     tokens: list[str] = []
@@ -60,7 +95,6 @@ def city_tokens(keys: list[str]) -> list[str]:
     for city in INDIA_CITIES:
         if city["key"] in keyset:
             tokens.extend(list(city["tokens"]))  # type: ignore[arg-type]
-    # de-dupe
     seen: set[str] = set()
     out: list[str] = []
     for t in tokens:
@@ -71,25 +105,52 @@ def city_tokens(keys: list[str]) -> list[str]:
 
 
 def location_is_india(location: str, description: str = "") -> bool:
+    """True when location/description clearly mentions an India place or 'India'."""
     blob = f"{location} {description}".lower()
     return any(t in blob for t in INDIA_ANY_TOKENS)
 
 
+def location_is_foreign_remote(location: str, description: str = "") -> bool:
+    """True for Remote - US / UK / Canada style postings (not India-eligible)."""
+    blob = f" {location} {description} ".lower()
+    if location_is_india(location, description):
+        return False
+    return any(m in blob for m in FOREIGN_LOCATION_MARKERS)
+
+
+def is_india_eligible_job(location: str, description: str = "", work_mode: str = "") -> bool:
+    """
+    India-first gate used for crawl ingest, Jobs list, and verify auto-queue.
+
+    Accepts:
+    - India city / India in location or description
+    - Remote only when India is also signaled (e.g. Remote - India)
+
+    Rejects:
+    - Remote - US / United States / UK / etc.
+    - Bare 'Remote' with no India signal
+    """
+    loc = (location or "").strip()
+    desc = (description or "")[:2000]
+    if location_is_foreign_remote(loc, desc):
+        return False
+    if location_is_india(loc, desc):
+        return True
+    return False
+
+
 def location_matches_cities(location: str, city_keys: list[str], description: str = "") -> bool:
     if not city_keys:
-        return location_is_india(location, description)
+        return is_india_eligible_job(location, description)
     blob = f"{location} {description}".lower()
     tokens = city_tokens(city_keys)
     if "remote_india" in {k.lower() for k in city_keys}:
-        # remote + india signal, or plain remote when other India cities also selected
-        if "remote" in blob or "work from home" in blob or "wfh" in blob:
-            if "india" in blob or any(
-                t in blob for t in INDIA_ANY_TOKENS if t not in {"remote", "work from home", "wfh"}
-            ):
-                return True
-            # Allow global remote only if remote_india alone isn't enough — prefer India signal
-            if len(city_keys) == 1:
-                return "remote" in blob
-    return any(t in blob for t in tokens if t not in {"remote", "work from home", "wfh", "india"}) or (
+        if ("remote" in blob or "work from home" in blob or "wfh" in blob) and location_is_india(
+            location, description
+        ):
+            return True
+    return any(
+        t in blob for t in tokens if t not in {"remote", "work from home", "wfh", "india"}
+    ) or (
         "india" in blob and any(k != "remote_india" for k in city_keys)
     )

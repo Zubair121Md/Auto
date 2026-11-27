@@ -505,8 +505,8 @@ def _task_activity_row(task: AgentTask) -> dict[str, Any]:
 
 
 def create_verify_tasks(db: Session, limit: int = 40) -> list[AgentTask]:
-    """Queue verify tasks for unverified India/remote jobs only (auto after crawl)."""
-    from app.utils.india_locations import location_is_india
+    """Queue verify tasks for unverified India-eligible jobs only (auto after crawl)."""
+    from app.utils.india_locations import is_india_eligible_job
 
     profile = get_or_create_profile(db)
     verified = Job.qc_json.contains({"listing_verified": True})
@@ -522,8 +522,9 @@ def create_verify_tasks(db: Session, limit: int = 40) -> list[AgentTask]:
     jobs = [
         j
         for j in candidates
-        if location_is_india(j.location or "", j.description_text or "")
-        or "remote" in (j.location or "").lower()
+        if is_india_eligible_job(
+            j.location or "", j.description_text or "", j.work_mode or ""
+        )
     ][:limit]
     recent = (
         db.query(AgentTask)
@@ -584,7 +585,7 @@ def _ensure_shell_application(db: Session, profile_id, job: Job):
 
 
 def apply_verify_result(db: Session, task_id: UUID, result: dict[str, Any]) -> AgentTask:
-    from app.utils.india_locations import location_is_india
+    from app.utils.india_locations import is_india_eligible_job
     from app.services.application_service import prepare_application
 
     task = update_task(db, task_id, status="done", result=result)
@@ -595,9 +596,9 @@ def apply_verify_result(db: Session, task_id: UUID, result: dict[str, Any]) -> A
     if not job:
         return task
     interpreted = interpret_playwright_result(result)
-    india_ok = location_is_india(
-        job.location or "", job.description_text or ""
-    ) or "remote" in (job.location or "").lower()
+    india_ok = is_india_eligible_job(
+        job.location or "", job.description_text or "", job.work_mode or ""
+    )
     job.qc_json = {
         **(job.qc_json or {}),
         "playwright_check": interpreted,

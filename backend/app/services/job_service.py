@@ -26,6 +26,7 @@ from app.utils.normalize import normalize_job
 from app.utils.india_locations import (
     INDIA_ANY_TOKENS,
     city_tokens,
+    is_india_eligible_job,
     location_matches_cities,
 )
 
@@ -311,10 +312,8 @@ def _ingest_records(
 
 def job_stats(db: Session) -> dict[str, Any]:
     verified = Job.qc_json.contains({"listing_verified": True})
-    # Same India/remote location gate as the Jobs list (india_only, no city chips)
-    india_loc = or_(
-        *[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS + ["remote"]]
-    )
+    # India location gate (no bare / US remote)
+    india_loc = or_(*[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS])
     not_placeholder = and_(
         ~Job.canonical_url.ilike("%example.com%"),
         ~Job.canonical_url.ilike("%example.org%"),
@@ -391,12 +390,10 @@ def job_stats(db: Session) -> dict[str, Any]:
 
 
 def list_pending_india_verify(db: Session, *, limit: int = 40) -> list[Job]:
-    """India/remote jobs not yet agent-verified (for Local agent / dashboard)."""
+    """India-eligible jobs not yet agent-verified (for Local agent / dashboard)."""
     verified = Job.qc_json.contains({"listing_verified": True})
-    india_loc = or_(
-        *[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS + ["remote"]]
-    )
-    return (
+    india_loc = or_(*[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS])
+    rows = (
         db.query(Job)
         .filter(
             Job.status != "expired",
@@ -406,9 +403,14 @@ def list_pending_india_verify(db: Session, *, limit: int = 40) -> list[Job]:
             Job.canonical_url != "about:blank",
         )
         .order_by(Job.match_score.desc().nullslast(), Job.last_seen_at.desc())
-        .limit(limit)
+        .limit(limit * 3)
         .all()
     )
+    return [
+        j
+        for j in rows
+        if is_india_eligible_job(j.location or "", j.description_text or "", j.work_mode or "")
+    ][:limit]
 
 
 PLACEHOLDER_URL_FRAGMENTS = (
@@ -511,7 +513,7 @@ def list_jobs(
             query = query.filter(Job.location.ilike(f"%{location}%"))
     elif india_only:
         query = query.filter(
-            or_(*[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS + ["remote"]])
+            or_(*[Job.location.ilike(f"%{token}%") for token in INDIA_ANY_TOKENS])
         )
 
     if source:
@@ -533,6 +535,14 @@ def list_jobs(
             j
             for j in jobs
             if location_matches_cities(j.location, city_keys, j.description_text or "")
+        ]
+    elif india_only:
+        jobs = [
+            j
+            for j in jobs
+            if is_india_eligible_job(
+                j.location or "", j.description_text or "", j.work_mode or ""
+            )
         ]
     return jobs
 

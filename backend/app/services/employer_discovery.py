@@ -20,7 +20,7 @@ from app.services.extraction import extract_job_fields
 from app.services.quality_control import apply_qc_to_job
 from app.services.posting_status import check_posting_active_http
 from app.services.profile_service import get_or_create_profile
-from app.utils.india_locations import location_is_india
+from app.utils.india_locations import is_india_eligible_job
 
 
 BATCH_DEFAULT = 25
@@ -62,15 +62,15 @@ async def crawl_employer_batch(
     for board in boards:
         try:
             records = await _fetch_board(board, query=query, limit=40)
-            # India-only ingest: keep India city / India remote signal
+            # India-only ingest (no Remote-US / bare worldwide remote)
             india_records = [
                 r
                 for r in records
-                if location_is_india(
+                if is_india_eligible_job(
                     str(r.get("location") or ""),
                     str(r.get("description_text") or ""),
+                    str(r.get("work_mode") or ""),
                 )
-                or "remote" in str(r.get("location") or "").lower()
             ]
             # Prefer India hits; if board has none, skip (don't flood with US-only)
             records = india_records
