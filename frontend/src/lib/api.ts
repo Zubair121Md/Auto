@@ -1,0 +1,177 @@
+import type { Job, JobSearchResult, SourceIntegration } from '../types/jobs'
+import type { LpaCheckResult, Profile, Resume, RoleProfile } from '../types/profile'
+
+export type HealthResponse = {
+  status: string
+  app_env: string
+  database: string
+  ai_provider: string
+  require_user_approval_before_submit: boolean
+}
+
+async function json<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    const text = await response.text()
+    throw new Error(text || `Request failed (${response.status})`)
+  }
+  return response.json()
+}
+
+export async function fetchHealth(): Promise<HealthResponse> {
+  return json(await fetch('/health'))
+}
+
+export async function fetchProfile(): Promise<Profile> {
+  return json(await fetch('/api/v1/profile'))
+}
+
+export async function saveProfile(payload: Omit<Profile, 'id' | 'role_profiles' | 'created_at' | 'updated_at'>): Promise<Profile> {
+  return json(
+    await fetch('/api/v1/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  )
+}
+
+export async function saveRoleProfile(role: Partial<RoleProfile> & { name: string; slug: string }): Promise<RoleProfile> {
+  const { id, ...body } = role
+  const url = id ? `/api/v1/profile/roles/${id}` : '/api/v1/profile/roles'
+  return json(
+    await fetch(url, {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  )
+}
+
+export async function fetchResumes(): Promise<Resume[]> {
+  return json(await fetch('/api/v1/resumes'))
+}
+
+export async function uploadResume(input: {
+  file: File
+  label: string
+  role_slug?: string
+  is_master?: boolean
+  link_to_role?: boolean
+}): Promise<Resume> {
+  const form = new FormData()
+  form.append('file', input.file)
+  form.append('label', input.label)
+  if (input.role_slug) form.append('role_slug', input.role_slug)
+  form.append('is_master', String(Boolean(input.is_master)))
+  form.append('link_to_role', String(input.link_to_role ?? true))
+  return json(await fetch('/api/v1/resumes/upload', { method: 'POST', body: form }))
+}
+
+export async function checkLpa(roleProfileId: string, jobDescription: string): Promise<LpaCheckResult> {
+  return json(
+    await fetch('/api/v1/profile/lpa-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        role_profile_id: roleProfileId,
+        job_description: jobDescription,
+      }),
+    }),
+  )
+}
+
+export async function fetchIntegrations(): Promise<SourceIntegration[]> {
+  return json(await fetch('/api/v1/integrations'))
+}
+
+export async function fetchJobs(params: Record<string, string | number | undefined> = {}): Promise<Job[]> {
+  const qs = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== '') qs.set(key, String(value))
+  })
+  const suffix = qs.toString() ? `?${qs}` : ''
+  return json(await fetch(`/api/v1/jobs${suffix}`))
+}
+
+export async function fetchJob(id: string): Promise<Job> {
+  return json(await fetch(`/api/v1/jobs/${id}`))
+}
+
+export async function importJob(payload: {
+  url?: string
+  job_title?: string
+  company_name?: string
+  location?: string
+  description_text?: string
+}): Promise<Job> {
+  return json(
+    await fetch('/api/v1/jobs/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  )
+}
+
+export async function searchRemoteJobs(payload: {
+  source?: string
+  query?: string
+  limit?: number
+}): Promise<JobSearchResult> {
+  return json(
+    await fetch('/api/v1/jobs/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: payload.source ?? 'remotive',
+        query: payload.query ?? '',
+        limit: payload.limit ?? 20,
+      }),
+    }),
+  )
+}
+
+export async function updateJobState(
+  id: string,
+  action: 'save' | 'dismiss' | 'interested' | 'match',
+): Promise<Job> {
+  return json(await fetch(`/api/v1/jobs/${id}/${action}`, { method: 'POST' }))
+}
+
+export type AppSettings = {
+  app_env: string
+  ai_provider: string
+  require_user_approval_before_submit: boolean
+  source_request_gap_seconds: number
+  supabase_configured: boolean
+  database_host_hint: string
+  scheduler: {
+    enabled: boolean
+    interval_minutes: number
+    request_gap_seconds: number
+    running: boolean
+    jobs: { id: string; next_run_time: string | null }[]
+    last_run: { status: string; finished_at: string; detail: string }
+    note?: string
+  }
+  policy: {
+    human_approval_required: boolean
+    no_captcha_bypass: boolean
+    no_bot_evasion: boolean
+    polite_pacing_only: boolean
+  }
+}
+
+export async function fetchSettings(): Promise<AppSettings> {
+  return json(await fetch('/api/v1/settings'))
+}
+
+export async function updateScheduler(interval_minutes: number): Promise<AppSettings['scheduler']> {
+  return json(
+    await fetch('/api/v1/settings/scheduler', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interval_minutes }),
+    }),
+  )
+}

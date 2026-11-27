@@ -1,0 +1,52 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes import health, jobs, profile, settings as settings_routes
+from app.core.config import get_settings
+from app.core.logging import configure_logging
+from app.scheduler.jobs import start_scheduler, stop_scheduler
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    configure_logging()
+    settings = get_settings()
+    settings.storage_path.mkdir(parents=True, exist_ok=True)
+    (settings.storage_path / "resumes").mkdir(exist_ok=True)
+    (settings.storage_path / "generated_resumes").mkdir(exist_ok=True)
+    (settings.storage_path / "cover_letters").mkdir(exist_ok=True)
+    start_scheduler()
+    try:
+        yield
+    finally:
+        stop_scheduler()
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="ApplyPilot AI",
+        description=(
+            "Personal job-search workspace. Automates research and document "
+            "preparation; requires human approval before any final submission."
+        ),
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(health.router)
+    app.include_router(profile.router)
+    app.include_router(jobs.router)
+    app.include_router(settings_routes.router)
+    return app
+
+
+app = create_app()

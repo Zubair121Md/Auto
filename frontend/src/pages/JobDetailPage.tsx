@@ -1,0 +1,100 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useParams } from 'react-router-dom'
+import { fetchJob, updateJobState } from '../lib/api'
+
+export function JobDetailPage() {
+  const { jobId } = useParams()
+  const queryClient = useQueryClient()
+  const jobQuery = useQuery({
+    queryKey: ['job', jobId],
+    queryFn: () => fetchJob(jobId!),
+    enabled: Boolean(jobId),
+  })
+
+  const stateMutation = useMutation({
+    mutationFn: (action: 'save' | 'dismiss' | 'interested' | 'match') =>
+      updateJobState(jobId!, action),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['job', jobId] })
+      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    },
+  })
+
+  if (jobQuery.isLoading) return <p>Loading…</p>
+  if (jobQuery.isError || !jobQuery.data) {
+    return (
+      <p className="text-[var(--warn)]">
+        Job not found. <Link to="/jobs">Back to jobs</Link>
+      </p>
+    )
+  }
+
+  const job = jobQuery.data
+
+  return (
+    <section className="space-y-6">
+      <Link to="/jobs" className="text-sm text-[var(--accent)]">
+        ← Jobs
+      </Link>
+      <div>
+        <h1 className="text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
+          {job.job_title}
+        </h1>
+        <p className="mt-2 text-[var(--ink-muted)]">
+          {job.company_name} · {job.location} · {job.work_mode} · {job.employment_type}
+        </p>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-3">
+        <Info label="Match score" value={job.match_score != null ? `${job.match_score}/100` : '—'} />
+        <Info label="Role track / resume" value={job.matched_role_name ?? '—'} />
+        <Info
+          label="LPA in JD vs you"
+          value={`${job.lpa_min ?? '—'}–${job.lpa_max ?? '—'} · ${job.lpa_fit_status ?? 'unknown'}`}
+        />
+      </div>
+
+      <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
+        <h2 className="font-semibold">Why this match</h2>
+        <p className="mt-2 text-sm text-[var(--ink-muted)]">{job.match_explanation}</p>
+        <p className="mt-2 text-sm text-[var(--ink-muted)]">{job.lpa_fit_explanation}</p>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('interested')}>
+          Mark interested
+        </button>
+        <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('save')}>
+          Save
+        </button>
+        <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('dismiss')}>
+          Dismiss
+        </button>
+        <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('match')}>
+          Re-run role match
+        </button>
+        {job.canonical_url && job.canonical_url !== 'about:blank' && (
+          <a href={job.canonical_url} target="_blank" rel="noreferrer" className="btn-primary">
+            Open original listing
+          </a>
+        )}
+      </div>
+
+      <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
+        <h2 className="font-semibold">Job description</h2>
+        <pre className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
+          {job.description_text || 'No description provided.'}
+        </pre>
+      </div>
+    </section>
+  )
+}
+
+function Info({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-4">
+      <p className="text-xs uppercase tracking-wide text-[var(--ink-muted)]">{label}</p>
+      <p className="mt-1 font-medium">{value}</p>
+    </div>
+  )
+}

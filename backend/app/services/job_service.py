@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Optional
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from app.integrations.manual_import import ManualImportAdapter
+from app.integrations.remotive import RemotiveAdapter
+from app.integrations.sources_registry import SOURCE_CATALOG, reviewed_at
+from app.models.candidate import CandidateProfile, RoleProfile
+from app.models.job import Job, JobMatch, SourceIntegration
+from app.services.matching import pick_best_role
+from app.services.profile_service import get_or_create_profile
+from app.utils.normalize import normalize_job
+
+
+def ensure_sources(db: Session) -> list[SourceIntegration]:
+    existing = {s.source_name: s for s in db.query(SourceIntegration).all()}
+    changed = False
+    for item in SOURCE_CATALOG:
+        if item["source_name"] in existing:
+            continue
+        db.add(
+            SourceIntegration(
+                source_name=item["source_name"],
+                display_name=item["display_name"],
+                access_method=item["access_method"],
+                status=item["status"],
+                permission_review_status="reviewed",
+                permission_reviewed_at=reviewed_at(),
+                enabled=item["enabled"],
+                base_url=item.get("base_url"),
+                reason=item["reason"],
+                configuration_json=item.get("configuration_json") or {},
+            )
+        )
+        changed = True
+    if changed:
+        db.commit()
+    return db.query(SourceIntegration).order_by(SourceIntegration.display_name).all()
+
+
+def list_sources(db: Session) -> list[SourceIntegration]:
+    return ensure_sources(db)
+
+
+def _apply_match(db: Session, job: Job, profile: CandidateProfile, normalized: dict) -> None:
+    roles = (
+        db.query(RoleProfile)
+        .filter(RoleProfile.candidate_profile_id == profile.id)
+        .all()
+    )
+    best = pick_best_role(roles, normalized)
+    if not best:
+        job.match_score = None
+        job.match_explanation = "No enabled role profiles."
+        return
+
+    job.matched_role_slug = best.role.slug
+    job.matched_role_name = best.role.name
+    job.matched_resume_id = best.role.resume_id
+    job.lpa_fit_status = best.lpa_status
+    job.lpa_fit_explanation = best.lpa_explanation
+    job.match_score = best.score
+    job.match_explanation = best.explanation
+
+    match = JobMatch(
+        job_id=job.id,
+        candidate_profile_id=profile.id,
+        role_profile_id=best.role.id,
+        overall_score=best.score,
+        eligibility_status=best.eligibility_status,
+        score_breakdown_json=best.score_breakdown,
+        strengths_json=best.strengths,
+        gaps_json=best.gaps,
+        explanation=best.explanation,
+    )
+    db.add(match)
+
+
+def upsert_normalized_job(
+    db: Session, normalized: dict[str, Any], profile: CandidateProfile
+) -> tuple[Job, bool]:
+    existing: Job | None = None
+    if normalized.get("source_job_id"):
+        existing = (
+            db.query(Job)
+            .filter(
+                Job.source_name == normalized["source_name"],
+                Job.source_job_id == normalized["source_job_id"],
+            )
+            .first()
+        )
+    if not existing:
+        existing = (
+            db.query(Job)
+            .filter(Job.content_hash == normalized["content_hash"])
+            .first()
+        )
+
+    if existing:
+        existing.last_seen_at = datetime.now(timezone.utc)
+        existing.description_text = normalized["description_text"] or existing.description_text
+        existing.location = normalized["location"] or existing.location
+        existing.lpa_min = normalized.get("lpa_min") or existing.lpa_min
+        existing.lpa_max = normalized.get("lpa_max") or existing.lpa_max
+        existing.status = normalized.get("status") or existing.status
+        db.query(JobMatch).filter(JobMatch.job_id == existing.id).delete()
+        _apply_match(db, existing, profile, normalized)
+        db.commit()
+        db.refresh(existing)
+        return existing, False
+
+    job = Job(**{k: v for k, v in normalized.items() if hasattr(Job, k)})
+    db.add(job)
+    db.flush()
+    _apply_match(db, job, profile, normalized)
+    db.commit()
+    db.refresh(job)
+    return job, True
+
+
+async def import_manual(db: Session, payload: dict[str, Any]) -> Job:
+    profile = get_or_create_profile(db)
+    ensure_sources(db)
+    adapter = ManualImportAdapter()
+    records = list(await adapter.search_jobs(payload))
+    if not records:
+        raise HTTPException(status_code=400, detail="Provide a URL and/or job description")
+    normalized = normalize_job(records[0])
+    job, _ = upsert_normalized_job(db, normalized, profile)
+    return job
+
+
+async def search_jobs(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    profile = get_or_create_profile(db)
+    ensure_sources(db)
+    source = (payload.get("source") or "remotive").strip()
+    created = 0
+    updated = 0
+    jobs: list[Job] = []
+
+    if source == "remotive":
+        adapter = RemotiveAdapter()
+        try:
+            records = list(await adapter.search_jobs(payload))
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=502, detail=f"Remotive search failed: {exc}"
+            ) from exc
+    elif source == "manual_import":
+        return {
+            "created": 0,
+            "updated": 0,
+            "jobs": [],
+            "message": "Use /jobs/import for manual entries.",
+        }
+    else:
+        src = (
+            db.query(SourceIntegration)
+            .filter(SourceIntegration.source_name == source)
+            .first()
+        )
+        status = src.status if src else "Unavailable"
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Source '{source}' is {status}. "
+                "Use Remotive search or Manual import (paste Naukri/LinkedIn/Indeed URLs)."
+            ),
+        )
+
+    for raw in records:
+        normalized = normalize_job(raw)
+        job, is_new = upsert_normalized_job(db, normalized, profile)
+        jobs.append(job)
+        if is_new:
+            created += 1
+        else:
+            updated += 1
+
+    return {"created": created, "updated": updated, "jobs": jobs}
+
+
+def list_jobs(
+    db: Session,
+    *,
+    q: Optional[str] = None,
+    location: Optional[str] = None,
+    source: Optional[str] = None,
+    role_slug: Optional[str] = None,
+    work_mode: Optional[str] = None,
+    lpa_fit: Optional[str] = None,
+    user_state: Optional[str] = None,
+    min_score: Optional[float] = None,
+) -> list[Job]:
+    query = db.query(Job).filter(Job.status != "expired")
+    if q:
+        like = f"%{q}%"
+        query = query.filter(
+            (Job.job_title.ilike(like))
+            | (Job.company_name.ilike(like))
+            | (Job.description_text.ilike(like))
+        )
+    if location:
+        query = query.filter(Job.location.ilike(f"%{location}%"))
+    if source:
+        query = query.filter(Job.source_name == source)
+    if role_slug:
+        query = query.filter(Job.matched_role_slug == role_slug)
+    if work_mode:
+        query = query.filter(Job.work_mode == work_mode)
+    if lpa_fit:
+        query = query.filter(Job.lpa_fit_status == lpa_fit)
+    if user_state:
+        query = query.filter(Job.user_state == user_state)
+    if min_score is not None:
+        query = query.filter(Job.match_score >= min_score)
+    return query.order_by(Job.match_score.desc().nullslast(), Job.first_seen_at.desc()).all()
+
+
+def get_job(db: Session, job_id: UUID) -> Job:
+    job = db.query(Job).filter(Job.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+def set_job_state(db: Session, job_id: UUID, state: str) -> Job:
+    if state not in {"new", "saved", "dismissed", "interested"}:
+        raise HTTPException(status_code=400, detail="Invalid state")
+    job = get_job(db, job_id)
+    job.user_state = state
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def rematch_job(db: Session, job_id: UUID) -> Job:
+    profile = get_or_create_profile(db)
+    job = get_job(db, job_id)
+    normalized = {
+        "job_title": job.job_title,
+        "company_name": job.company_name,
+        "location": job.location,
+        "description_text": job.description_text,
+        "lpa_min": job.lpa_min,
+        "lpa_max": job.lpa_max,
+        "canonical_url": job.canonical_url,
+        "source_name": job.source_name,
+    }
+    db.query(JobMatch).filter(JobMatch.job_id == job.id).delete()
+    _apply_match(db, job, profile, normalized)
+    db.commit()
+    db.refresh(job)
+    return job

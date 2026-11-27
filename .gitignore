@@ -1,0 +1,41 @@
+# Environment and secrets
+.env
+.env.local
+*.pem
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Storage (user documents)
+storage/resumes/*
+storage/generated_resumes/*
+storage/cover_letters/*
+!storage/resumes/.gitkeep
+!storage/generated_resumes/.gitkeep
+!storage/cover_letters/.gitkeep
+
+# IDE / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Logs
+*.log
+logs/

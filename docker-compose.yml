@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: applypilot-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: applypilot
+      POSTGRES_PASSWORD: change-me
+      POSTGRES_DB: applypilot
+    ports:
+      - "5432:5432"
+    volumes:
+      - applypilot_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U applypilot -d applypilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Optional local AI — enable with: docker compose --profile ai up -d
+  ollama:
+    profiles: ["ai"]
+    image: ollama/ollama:latest
+    container_name: applypilot-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - applypilot_ollama:/root/.ollama
+
+volumes:
+  applypilot_pgdata:
+  applypilot_ollama:

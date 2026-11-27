@@ -1,0 +1,93 @@
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+from app.database.session import get_db
+from app.schemas.jobs import (
+    JobOut,
+    JobSearchRequest,
+    JobSearchResult,
+    JobStateRequest,
+    ManualImportRequest,
+    SourceOut,
+)
+from app.services import job_service
+
+router = APIRouter(prefix="/api/v1", tags=["jobs"])
+
+
+@router.get("/integrations", response_model=list[SourceOut])
+def get_integrations(db: Session = Depends(get_db)) -> list[SourceOut]:
+    return job_service.list_sources(db)
+
+
+@router.post("/jobs/import", response_model=JobOut)
+async def import_job(
+    payload: ManualImportRequest, db: Session = Depends(get_db)
+) -> JobOut:
+    return await job_service.import_manual(db, payload.model_dump())
+
+
+@router.post("/jobs/search", response_model=JobSearchResult)
+async def search_jobs(
+    payload: JobSearchRequest, db: Session = Depends(get_db)
+) -> JobSearchResult:
+    result = await job_service.search_jobs(db, payload.model_dump())
+    return JobSearchResult(
+        created=result["created"],
+        updated=result["updated"],
+        jobs=result["jobs"],
+        message=result.get("message"),
+    )
+
+
+@router.get("/jobs", response_model=list[JobOut])
+def list_jobs(
+    q: Optional[str] = None,
+    location: Optional[str] = None,
+    source: Optional[str] = None,
+    role_slug: Optional[str] = None,
+    work_mode: Optional[str] = None,
+    lpa_fit: Optional[str] = None,
+    user_state: Optional[str] = None,
+    min_score: Optional[float] = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[JobOut]:
+    return job_service.list_jobs(
+        db,
+        q=q,
+        location=location,
+        source=source,
+        role_slug=role_slug,
+        work_mode=work_mode,
+        lpa_fit=lpa_fit,
+        user_state=user_state,
+        min_score=min_score,
+    )
+
+
+@router.get("/jobs/{job_id}", response_model=JobOut)
+def get_job(job_id: UUID, db: Session = Depends(get_db)) -> JobOut:
+    return job_service.get_job(db, job_id)
+
+
+@router.post("/jobs/{job_id}/save", response_model=JobOut)
+def save_job(job_id: UUID, db: Session = Depends(get_db)) -> JobOut:
+    return job_service.set_job_state(db, job_id, "saved")
+
+
+@router.post("/jobs/{job_id}/dismiss", response_model=JobOut)
+def dismiss_job(job_id: UUID, db: Session = Depends(get_db)) -> JobOut:
+    return job_service.set_job_state(db, job_id, "dismissed")
+
+
+@router.post("/jobs/{job_id}/interested", response_model=JobOut)
+def interested_job(job_id: UUID, db: Session = Depends(get_db)) -> JobOut:
+    return job_service.set_job_state(db, job_id, "interested")
+
+
+@router.post("/jobs/{job_id}/match", response_model=JobOut)
+def rematch_job(job_id: UUID, db: Session = Depends(get_db)) -> JobOut:
+    return job_service.rematch_job(db, job_id)
