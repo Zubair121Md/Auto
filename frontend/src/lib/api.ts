@@ -204,6 +204,8 @@ export async function fetchJobStats(): Promise<{
   strong_matches: number
   interested: number
   saved: number
+  openable_listings?: number
+  pending_verify?: number
 }> {
   return json(await apiFetch('/api/v1/jobs/stats'))
 }
@@ -518,6 +520,8 @@ export type WorkerStatusSummary = {
   queued_tasks: number
   active_tasks: number
   current?: AgentActivity | null
+  check_queue?: AgentActivity[]
+  apply_queue?: AgentActivity[]
   recent_activity?: AgentActivity[]
 }
 
@@ -531,6 +535,10 @@ export async function queueVerifyBatch(limit = 8): Promise<AgentTask[]> {
   )
 }
 
+export async function queuePilotFill(): Promise<AgentTask> {
+  return json(await apiFetch('/api/v1/agent/tasks/pilot', { method: 'POST' }))
+}
+
 export type ApplicationReview = {
   packet: {
     application_id: string
@@ -542,6 +550,7 @@ export type ApplicationReview = {
     policy?: Record<string, unknown>
   }
   field_preview: { label: string; value: unknown; source: string }[]
+  experiences?: Record<string, unknown>[]
   saved_answers: { question: string; answer: string }[]
   policy?: Record<string, unknown>
 }

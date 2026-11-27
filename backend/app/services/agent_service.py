@@ -59,12 +59,72 @@ def create_assist_task(db: Session, application_id: UUID) -> AgentTask:
         payload_json=packet,
     )
     db.add(task)
-    if app.status == "USER_REVIEW":
-        # Keep approval gate; agent may open page after READY_TO_APPLY preferred
-        pass
+    app.prepared_payload_json = {
+        **(app.prepared_payload_json or {}),
+        "agent_stage": "QUEUED_FOR_ASSIST",
+        "agent_task_id": None,
+        "open_form_url": url,
+        "message": "Queued for local agent form fill — stops before submit.",
+    }
     db.commit()
     db.refresh(task)
     return task
+
+
+def create_pilot_task(db: Session) -> AgentTask:
+    """Queue a real-site fill pilot (Greenhouse demo board) to prove adapters work."""
+    profile = get_or_create_profile(db)
+    # Prefer a verified active job already in DB; else Stripe Greenhouse public board
+    job = (
+        db.query(Job)
+        .filter(
+            Job.status != "expired",
+            Job.canonical_url.ilike("%greenhouse%"),
+            ~Job.canonical_url.ilike("%example.com%"),
+        )
+        .order_by(Job.match_score.desc().nullslast())
+        .first()
+    )
+    if job:
+        app_id = _ensure_shell_application(db, profile.id, job)
+        app = db.query(Application).filter(Application.id == app_id).first()
+        if app and app.status == "DISCOVERED":
+            from app.services.application_service import prepare_application
+
+            app = prepare_application(db, job.id, notes="Pilot fill test")
+            app_id = app.id
+        return create_assist_task(db, app_id)
+
+    # Synthetic pilot application pointing at a public Greenhouse listing
+    from uuid import uuid4
+
+    pilot_url = "https://boards.greenhouse.io/stripe"
+    existing_job = (
+        db.query(Job).filter(Job.canonical_url == pilot_url).first()
+    )
+    if not existing_job:
+        existing_job = Job(
+            id=uuid4(),
+            job_title="Pilot fill test (Stripe careers)",
+            company_name="Stripe",
+            location="Remote / India",
+            description_text="ApplyPilot local-agent pilot — open Apply and fill known fields.",
+            canonical_url=pilot_url,
+            source_name="pilot",
+            source_job_id="pilot-stripe-boards",
+            status="active",
+            qc_json={
+                "listing_verified": True,
+                "playwright_check": {"active": True, "method": "pilot"},
+            },
+        )
+        db.add(existing_job)
+        db.flush()
+    app_id = _ensure_shell_application(db, profile.id, existing_job)
+    from app.services.application_service import prepare_application
+
+    app = prepare_application(db, existing_job.id, notes="Pilot fill test")
+    return create_assist_task(db, app.id)
 
 
 def claim_next_task(db: Session, worker_id: str) -> Optional[AgentTask]:
@@ -131,30 +191,47 @@ def update_task(
     }:
         app = db.query(Application).filter(Application.id == task.application_id).first()
         if app and app.status not in {"SUBMITTED_BY_USER", "WITHDRAWN"}:
-            stage = {
-                "running": "BROWSER_OPENED",
-                "needs_user": "NEEDS_USER",
-                "awaiting_approval": "AWAITING_YOUR_SUBMIT",
-                "done": "READY_TO_APPLY",
-                "failed": app.status,
-            }.get(status or "", app.status)
+            job = db.query(Job).filter(Job.id == app.job_id).first()
+            form_url = (
+                (result or {}).get("final_url")
+                or (result or {}).get("open_form_url")
+                or (job.canonical_url if job else None)
+                or (app.prepared_payload_json or {}).get("canonical_url")
+            )
+            prev_stage = (app.prepared_payload_json or {}).get("agent_stage")
             if status == "awaiting_approval":
                 app.status = "READY_TO_APPLY"
-            elif status == "running" and app.status in {"USER_REVIEW", "DISCOVERED", "READY_TO_APPLY"}:
-                # Keep approval gate if still USER_REVIEW; otherwise note agent stage
-                pass
+                stage = "AWAITING_YOUR_SUBMIT"
+            elif status == "running":
+                stage = "BROWSER_OPENED"
+            elif status == "needs_user":
+                stage = "NEEDS_USER"
+            elif status == "done" and prev_stage == "AWAITING_YOUR_SUBMIT":
+                stage = "AWAITING_YOUR_SUBMIT"
+            elif status == "failed":
+                stage = "FAILED"
+            else:
+                stage = prev_stage or status
             app.prepared_payload_json = {
                 **(app.prepared_payload_json or {}),
                 "agent_stage": stage,
                 "agent_task_id": str(task.id),
                 "agent_status": status,
                 "agent_result": result or task.result_json,
+                "open_form_url": form_url,
+                "message": (
+                    "Local agent filled the form and stopped before submit. "
+                    "Open the form, review, submit yourself, then mark submitted here."
+                    if status in {"awaiting_approval", "done"}
+                    and stage == "AWAITING_YOUR_SUBMIT"
+                    else (app.prepared_payload_json or {}).get("message")
+                ),
             }
             if status == "awaiting_approval":
                 app.notes = (
                     (app.notes or "")
                     + ("\n" if app.notes else "")
-                    + "Local agent filled fields — review in browser and mark submitted here."
+                    + "Local agent filled fields — open form link to finish submit."
                 ).strip()
 
     db.commit()
@@ -231,6 +308,23 @@ def worker_status_summary(db: Session) -> dict[str, Any]:
                 "fresh": bool(fresh),
             }
         )
+    def _queue(task_type: str) -> list[dict[str, Any]]:
+        rows = (
+            db.query(AgentTask)
+            .filter(
+                AgentTask.task_type == task_type,
+                AgentTask.status.in_(
+                    ["queued", "claimed", "running", "needs_user", "awaiting_approval"]
+                ),
+            )
+            .order_by(AgentTask.created_at.asc())
+            .limit(25)
+            .all()
+        )
+        return [_task_activity_row(t) for t in rows]
+
+    check_queue = _queue("verify_posting")
+    apply_queue = _queue("assist_apply")
     queued = db.query(AgentTask).filter(AgentTask.status == "queued").count()
     running = db.query(AgentTask).filter(
         AgentTask.status.in_(["claimed", "running", "needs_user", "awaiting_approval"])
@@ -238,7 +332,7 @@ def worker_status_summary(db: Session) -> dict[str, Any]:
     recent = (
         db.query(AgentTask)
         .order_by(AgentTask.updated_at.desc())
-        .limit(15)
+        .limit(20)
         .all()
     )
     activity = [_task_activity_row(t) for t in recent]
@@ -256,6 +350,8 @@ def worker_status_summary(db: Session) -> dict[str, Any]:
         "queued_tasks": queued,
         "active_tasks": running,
         "current": current,
+        "check_queue": check_queue,
+        "apply_queue": apply_queue,
         "recent_activity": activity,
     }
 
@@ -384,8 +480,18 @@ def apply_verify_result(db: Session, task_id: UUID, result: dict[str, Any]) -> A
     if not job:
         return task
     interpreted = interpret_playwright_result(result)
-    job.qc_json = {**(job.qc_json or {}), "playwright_check": interpreted}
-    if not interpreted.get("active"):
+    job.qc_json = {
+        **(job.qc_json or {}),
+        "playwright_check": interpreted,
+        "listing_verified": bool(interpreted.get("active")),
+        "listing_verified_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if interpreted.get("active"):
+        # Only verified-active jobs appear in Jobs feed
+        if job.status == "expired":
+            job.status = "active"
+        job.portal_status = job.portal_status or "pending_review"
+    else:
         job.status = "expired"
         job.portal_status = "expired"
     db.commit()

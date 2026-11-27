@@ -365,6 +365,18 @@ def build_apply_packet(db: Session, application_id: UUID) -> dict[str, Any]:
             "github_url": (profile.preferences_json or {}).get("github_url", ""),
             "expected_lpa": (profile.preferences_json or {}).get("expected_lpa"),
             "notice_period": (profile.preferences_json or {}).get("notice_period", ""),
+            "experiences": [
+                {
+                    "organization": e.organization,
+                    "job_title": e.job_title,
+                    "employment_type": e.employment_type,
+                    "start_date": str(e.start_date) if e.start_date else None,
+                    "end_date": str(e.end_date) if e.end_date else None,
+                    "description": e.description or "",
+                    "bullets": [b.bullet_text for b in (e.bullets or [])],
+                }
+                for e in (profile.experiences or [])
+            ],
         },
         "resume": {
             "id": str(resume.id) if resume else None,

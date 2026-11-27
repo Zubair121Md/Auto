@@ -64,7 +64,7 @@ export function DashboardPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard
-          label="Jobs in pipeline"
+          label="Verified jobs"
           value={String(stats.data?.jobs_total ?? '—')}
           to="/jobs?view=all"
         />
@@ -74,9 +74,9 @@ export function DashboardPage() {
           to="/jobs?view=all&min_score=55"
         />
         <StatCard
-          label="Interested"
-          value={String(stats.data?.interested ?? '—')}
-          to="/jobs?view=all&user_state=interested"
+          label="Pending agent check"
+          value={String(stats.data?.pending_verify ?? '—')}
+          to="/agent"
         />
         <StatCard
           label="Openable listings"
@@ -84,9 +84,9 @@ export function DashboardPage() {
           to="/jobs?view=all&openable=1"
         />
         <StatCard
-          label="Awaiting your approval"
+          label="Apps awaiting you"
           value={String(pendingReview)}
-          to="/applications?status=USER_REVIEW"
+          to="/applications"
         />
       </div>
 

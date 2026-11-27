@@ -87,6 +87,7 @@ def list_jobs(
     min_score: Optional[float] = Query(default=None),
     unapplied_only: bool = Query(default=True),
     openable_only: bool = Query(default=False),
+    verified_only: bool = Query(default=True),
     db: Session = Depends(get_db),
 ) -> list[JobOut]:
     return job_service.list_jobs(
@@ -103,6 +104,7 @@ def list_jobs(
         india_only=india_only,
         unapplied_only=unapplied_only,
         openable_only=openable_only,
+        verified_only=verified_only,
     )
 
 

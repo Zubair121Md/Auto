@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { fetchWorkerStatus, queueVerifyBatch } from '../lib/api'
+import { fetchWorkerStatus, queuePilotFill, queueVerifyBatch } from '../lib/api'
+import type { AgentActivity } from '../lib/api'
 
 export function LocalAgentPage() {
   const queryClient = useQueryClient()
@@ -11,7 +12,15 @@ export function LocalAgentPage() {
   })
 
   const verify = useMutation({
-    mutationFn: () => queueVerifyBatch(12),
+    mutationFn: () => queueVerifyBatch(20),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['worker-status'] })
+      await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
+    },
+  })
+
+  const pilot = useMutation({
+    mutationFn: () => queuePilotFill(),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['worker-status'] })
       await queryClient.invalidateQueries({ queryKey: ['applications'] })
@@ -21,6 +30,8 @@ export function LocalAgentPage() {
   const data = status.data
   const online = data?.any_online
   const current = data?.current
+  const checkQueue = data?.check_queue ?? []
+  const applyQueue = data?.apply_queue ?? []
   const activity = data?.recent_activity ?? []
 
   return (
@@ -31,19 +42,16 @@ export function LocalAgentPage() {
           Local browser agent
         </h1>
         <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-          Live view of what Playwright is doing: checking if postings are still open, or filling
-          application forms. It never auto-submits — you approve.
+          Two queues: <strong>posting checks</strong> (only then jobs appear in Jobs) and{' '}
+          <strong>applications</strong> (fill forms, stop before submit). Never stores passwords;
+          never auto-submits.
         </p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric
-          label="Worker"
-          value={online ? 'Online' : 'Offline'}
-          tone={online ? 'ok' : 'muted'}
-        />
-        <Metric label="Queued" value={String(data?.queued_tasks ?? '—')} />
-        <Metric label="Active" value={String(data?.active_tasks ?? '—')} />
+        <Metric label="Worker" value={online ? 'Online' : 'Offline'} tone={online ? 'ok' : 'muted'} />
+        <Metric label="Check queue" value={String(checkQueue.length)} />
+        <Metric label="Apply queue" value={String(applyQueue.length)} />
         <Metric
           label="Last seen"
           value={
@@ -66,34 +74,11 @@ export function LocalAgentPage() {
               {current.company ? ` @ ${current.company}` : ''}
             </p>
             {current.detail && <p className="mt-1 opacity-90">{current.detail}</p>}
-            <div className="mt-3 flex flex-wrap gap-2">
-              {current.application_id && (
-                <Link className="btn-secondary" to="/applications">
-                  Open Applications
-                </Link>
-              )}
-              {current.url && (
-                <a className="btn-secondary" href={current.url} target="_blank" rel="noreferrer">
-                  Open listing
-                </a>
-              )}
-            </div>
           </div>
         ) : (
-          <p className="text-sm text-[var(--ink-muted)]">
-            Idle — waiting for assist-apply or posting-check tasks.
-            {!online && (
-              <>
-                {' '}
-                Start with{' '}
-                <code className="text-xs">
-                  cd &quot;/Users/zubairishaq/AUtomated jobs/local-agent&quot; && npm run
-                  install:service
-                </code>
-              </>
-            )}
-          </p>
+          <p className="text-sm text-[var(--ink-muted)]">Idle — waiting for check or apply tasks.</p>
         )}
+
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -103,17 +88,41 @@ export function LocalAgentPage() {
           >
             {verify.isPending ? 'Queuing…' : 'Queue posting checks'}
           </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={pilot.isPending || !online}
+            onClick={() => pilot.mutate()}
+          >
+            {pilot.isPending ? 'Starting…' : 'Run fill pilot'}
+          </button>
           <Link to="/applications" className="btn-secondary">
             Applications
           </Link>
-          <Link to="/jobs" className="btn-secondary">
-            Unapplied jobs
-          </Link>
         </div>
         <p className="text-xs text-[var(--ink-muted)]">
-          Queue posting checks = open real job URLs in Playwright and mark expired ones inactive.
-          Assist apply = fill forms from profile/answer memory, then you submit.
+          <strong>Queue posting checks</strong> — Playwright opens listings; inactive ones never
+          enter Jobs. <strong>Run fill pilot</strong> — opens a real Greenhouse page and fills
+          profile fields to prove adapters work (still stops before submit).
         </p>
+        {pilot.data && (
+          <p className="text-sm text-[var(--accent)]">
+            Pilot queued ({pilot.data.id}). Watch Apply queue below.
+          </p>
+        )}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <QueuePanel
+          title="Queue — posting checks"
+          empty="No active checks. Click Queue posting checks."
+          rows={checkQueue}
+        />
+        <QueuePanel
+          title="Queue — applications"
+          empty="No apply tasks. From Applications → Queue for local agent fill."
+          rows={applyQueue}
+        />
       </div>
 
       <div className="panel p-5">
@@ -148,6 +157,34 @@ export function LocalAgentPage() {
         </ul>
       </div>
     </section>
+  )
+}
+
+function QueuePanel({
+  title,
+  empty,
+  rows,
+}: {
+  title: string
+  empty: string
+  rows: AgentActivity[]
+}) {
+  return (
+    <div className="panel p-5">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      <ul className="mt-3 space-y-2">
+        {rows.map((row) => (
+          <li key={row.id} className="rounded-lg bg-[var(--paper)] px-3 py-2 text-sm">
+            <p className="font-medium">
+              {row.title}
+              {row.company ? ` @ ${row.company}` : ''}
+            </p>
+            <p className="text-xs text-[var(--ink-muted)]">{row.status_label}</p>
+          </li>
+        ))}
+        {!rows.length && <li className="text-sm text-[var(--ink-muted)]">{empty}</li>}
+      </ul>
+    </div>
   )
 }
 

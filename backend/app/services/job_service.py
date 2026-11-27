@@ -296,19 +296,39 @@ def _ingest_records(
 
 
 def job_stats(db: Session) -> dict[str, Any]:
-    total = db.query(Job).filter(Job.status != "expired").count()
-    interested = db.query(Job).filter(Job.user_state == "interested", Job.status != "expired").count()
-    saved = db.query(Job).filter(Job.user_state == "saved", Job.status != "expired").count()
-    strong = db.query(Job).filter(Job.match_score >= 55, Job.status != "expired").count()
+    verified = Job.qc_json.contains({"listing_verified": True})
+    base = db.query(Job).filter(Job.status != "expired", verified)
+    total = base.count()
+    interested = (
+        db.query(Job)
+        .filter(Job.user_state == "interested", Job.status != "expired", verified)
+        .count()
+    )
+    saved = (
+        db.query(Job)
+        .filter(Job.user_state == "saved", Job.status != "expired", verified)
+        .count()
+    )
+    strong = (
+        db.query(Job)
+        .filter(Job.match_score >= 55, Job.status != "expired", verified)
+        .count()
+    )
     with_real_url = (
         db.query(Job)
         .filter(
             Job.status != "expired",
+            verified,
             Job.canonical_url.isnot(None),
             ~Job.canonical_url.ilike("%example.com%"),
             Job.canonical_url != "about:blank",
             Job.canonical_url.ilike("http%"),
         )
+        .count()
+    )
+    pending_verify = (
+        db.query(Job)
+        .filter(Job.status != "expired", ~verified)
         .count()
     )
     return {
@@ -317,6 +337,7 @@ def job_stats(db: Session) -> dict[str, Any]:
         "interested": interested,
         "saved": saved,
         "openable_listings": with_real_url,
+        "pending_verify": pending_verify,
     }
 
 
@@ -371,6 +392,7 @@ def list_jobs(
     india_only: bool = True,
     unapplied_only: bool = False,
     openable_only: bool = False,
+    verified_only: bool = True,
 ) -> list[Job]:
     query = db.query(Job).filter(Job.status != "expired")
     # Hide placeholder/test listing URLs from the feed
@@ -384,6 +406,9 @@ def list_jobs(
             Job.canonical_url.isnot(None),
             Job.canonical_url.ilike("http%"),
         )
+    if verified_only:
+        # Only listings the local Playwright worker confirmed still active
+        query = query.filter(Job.qc_json.contains({"listing_verified": True}))
     if unapplied_only:
         from app.models.application import Application
 

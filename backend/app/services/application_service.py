@@ -50,6 +50,33 @@ def prepare_application(db: Session, job_id: UUID, notes: str = "") -> Applicati
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
+    prefs = (
+        db.query(PreferenceMemory)
+        .filter(PreferenceMemory.candidate_profile_id == profile.id)
+        .all()
+    )
+    learned = {p.key: p.value_json for p in prefs}
+
+    payload = {
+        "job_title": job.job_title,
+        "company_name": job.company_name,
+        "canonical_url": job.canonical_url,
+        "matched_role": job.matched_role_name,
+        "matched_role_slug": job.matched_role_slug,
+        "match_score": job.match_score,
+        "lpa_fit_status": job.lpa_fit_status,
+        "lpa_fit_explanation": job.lpa_fit_explanation,
+        "experience_min": job.experience_min,
+        "experience_max": job.experience_max,
+        "learned_preferences": learned,
+        "agent_stage": "QUEUED",
+        "open_form_url": job.canonical_url,
+        "message": (
+            "Application prepared and in queue. Approve, then Assist apply — "
+            "local agent fills and stops before submit. Nothing has been submitted yet."
+        ),
+    }
+
     existing = (
         db.query(Application)
         .filter(
@@ -58,15 +85,30 @@ def prepare_application(db: Session, job_id: UUID, notes: str = "") -> Applicati
         )
         .first()
     )
+    # Upgrade verify-shell DISCOVERED rows (or refresh stale prepares)
     if existing:
+        if existing.status in {"DISCOVERED", "SAVED", "MATCHED"} or not (
+            existing.prepared_payload_json or {}
+        ).get("job_title"):
+            existing.status = "USER_REVIEW"
+            existing.resume_id = job.matched_resume_id or existing.resume_id
+            if notes:
+                existing.notes = notes
+            existing.prepared_payload_json = {
+                **(existing.prepared_payload_json or {}),
+                **payload,
+            }
+            _add_event(
+                db,
+                existing,
+                "PREPARED",
+                "Application prepared from listing (upgraded verify shell).",
+                {"status": "USER_REVIEW"},
+            )
+            job.user_state = "interested"
+            db.commit()
+            return get_application(db, existing.id)
         return existing
-
-    prefs = (
-        db.query(PreferenceMemory)
-        .filter(PreferenceMemory.candidate_profile_id == profile.id)
-        .all()
-    )
-    learned = {p.key: p.value_json for p in prefs}
 
     app = Application(
         job_id=job.id,
@@ -74,21 +116,7 @@ def prepare_application(db: Session, job_id: UUID, notes: str = "") -> Applicati
         status="USER_REVIEW",
         resume_id=job.matched_resume_id,
         notes=notes,
-        prepared_payload_json={
-            "job_title": job.job_title,
-            "company_name": job.company_name,
-            "canonical_url": job.canonical_url,
-            "matched_role": job.matched_role_name,
-            "matched_role_slug": job.matched_role_slug,
-            "match_score": job.match_score,
-            "lpa_fit_status": job.lpa_fit_status,
-            "lpa_fit_explanation": job.lpa_fit_explanation,
-            "learned_preferences": learned,
-            "message": (
-                "Application prepared. Review materials, then Approve to mark ready "
-                "for upload/submit. Nothing has been submitted yet."
-            ),
-        },
+        prepared_payload_json=payload,
     )
     db.add(app)
     db.flush()
@@ -96,7 +124,7 @@ def prepare_application(db: Session, job_id: UUID, notes: str = "") -> Applicati
         db,
         app,
         "PREPARED",
-        "Application prepared and waiting for your approval before submit.",
+        "Application prepared and waiting in queue before assist/submit.",
         {"status": "USER_REVIEW"},
     )
     job.user_state = "interested"

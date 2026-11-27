@@ -120,13 +120,16 @@ export function JobsPage() {
   return (
     <section className="space-y-6">
       <div>
-        <p className="text-sm font-semibold text-[var(--accent)]">India · unapplied only</p>
+        <p className="text-sm font-semibold text-[var(--accent)]">
+          India · agent-verified active · unapplied
+        </p>
         <h1 className="mt-1 text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
           Jobs
         </h1>
         <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-          Showing roles you have not marked submitted yet. Submitted ones live under Applications.
-          Dashboard cards open this page with the matching filter.
+          Only listings the Local agent confirmed still active appear here. Inactive ones are
+          dropped. Submitted roles move to Applications. If this list is empty, open Local agent →
+          Queue posting checks.
         </p>
       </div>
 

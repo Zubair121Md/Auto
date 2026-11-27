@@ -91,7 +91,9 @@ async function main() {
           filled: [...filled.filled, ...report.filled],
           manualAnswers: report.manualAnswers,
           notes: filled.notes,
-          message: "Paused for your review — submit only if you approve in the browser.",
+          final_url: page.url(),
+          open_form_url: page.url(),
+          message: "Paused before submit — open this form URL to finish.",
         },
       });
     }

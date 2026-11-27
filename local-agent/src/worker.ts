@@ -69,7 +69,9 @@ async function processAssist(task: AgentTask) {
         filled: [...fill.filled, ...report.filled],
         manualAnswers: report.manualAnswers,
         notes: fill.notes,
-        message: "Paused — review & submit yourself in the browser.",
+        final_url: page.url(),
+        open_form_url: page.url(),
+        message: "Paused before submit — open form URL in Applications to finish.",
       },
     });
     console.log("*** STOPPED BEFORE SUBMIT — close the browser when done ***");

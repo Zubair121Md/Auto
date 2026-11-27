@@ -5,11 +5,10 @@ const navItems = [
   { to: '/jobs', label: 'Jobs' },
   { to: '/applications', label: 'Applications' },
   { to: '/agent', label: 'Local agent' },
-  { to: '/portal', label: 'Portal' },
   { to: '/profile', label: 'Profile' },
   { to: '/resume-studio', label: 'Resumes' },
-  { to: '/analytics', label: 'Analytics' },
   { to: '/settings', label: 'Settings' },
+  { to: '/portal', label: 'Portal' },
 ]
 
 export function AppShell() {
@@ -46,7 +45,8 @@ export function AppShell() {
         </nav>
         <div className="hidden px-3 pb-5 md:block">
           <div className="rounded-2xl bg-[var(--saffron-soft)] px-3 py-3 text-xs text-[var(--ink)]">
-            Focused on Hyderabad, Bangalore and other India cities. Approve before submit.
+            Jobs appear only after Local agent verifies the posting is still active. Agent never
+            auto-submits.
           </div>
         </div>
       </aside>

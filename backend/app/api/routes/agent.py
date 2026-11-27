@@ -87,6 +87,10 @@ def application_review(application_id: UUID, db: Session = Depends(get_db)):
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     candidate = packet.get("candidate") or {}
+    experiences = candidate.get("experiences") or []
+    exp_summary = "; ".join(
+        f"{e.get('job_title')} @ {e.get('organization')}" for e in experiences[:4]
+    ) or None
     field_preview = [
         {"label": "Full name", "value": candidate.get("full_name"), "source": "profile"},
         {"label": "Email", "value": candidate.get("email"), "source": "profile"},
@@ -94,15 +98,22 @@ def application_review(application_id: UUID, db: Session = Depends(get_db)):
         {"label": "City", "value": candidate.get("city"), "source": "profile"},
         {"label": "LinkedIn", "value": candidate.get("linkedin_url"), "source": "profile"},
         {"label": "Summary", "value": candidate.get("summary"), "source": "profile"},
+        {"label": "Experience", "value": exp_summary, "source": "profile"},
         {
             "label": "Resume",
             "value": (packet.get("resume") or {}).get("label"),
             "source": "resume",
         },
+        {
+            "label": "Open form URL",
+            "value": (packet.get("job") or {}).get("canonical_url"),
+            "source": "job",
+        },
     ]
     return {
         "packet": packet,
         "field_preview": field_preview,
+        "experiences": experiences,
         "saved_answers": packet.get("saved_answers") or [],
         "policy": packet.get("policy"),
     }
@@ -116,6 +127,12 @@ def create_task(payload: CreateAssistTaskRequest, db: Session = Depends(get_db))
 @router.post("/tasks/verify-batch", response_model=list[AgentTaskOut])
 def verify_batch(limit: int = 8, db: Session = Depends(get_db)):
     return agent_service.create_verify_tasks(db, limit=limit)
+
+
+@router.post("/tasks/pilot", response_model=AgentTaskOut)
+def pilot_fill(db: Session = Depends(get_db)):
+    """Queue a real-site form-fill pilot so you can confirm adapters work."""
+    return agent_service.create_pilot_task(db)
 
 
 @router.get("/tasks", response_model=list[AgentTaskOut])

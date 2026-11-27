@@ -140,6 +140,89 @@ export function ProfilePage() {
               }
             />
           </Field>
+
+          <div className="space-y-2 border-t border-[var(--line)] pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-semibold">Experience</h3>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    experiences: [
+                      ...draft.experiences,
+                      {
+                        organization: '',
+                        job_title: '',
+                        employment_type: 'full_time',
+                        description: '',
+                        verified: true,
+                        bullets: [],
+                      },
+                    ],
+                  })
+                }
+              >
+                Add role
+              </button>
+            </div>
+            {draft.experiences.map((exp, idx) => (
+              <div key={exp.id || idx} className="space-y-2 rounded-xl bg-[var(--paper)] p-3">
+                <Field label="Title">
+                  <input
+                    className="input"
+                    value={exp.job_title}
+                    onChange={(e) => {
+                      const experiences = [...draft.experiences]
+                      experiences[idx] = { ...exp, job_title: e.target.value }
+                      setDraft({ ...draft, experiences })
+                    }}
+                  />
+                </Field>
+                <Field label="Company">
+                  <input
+                    className="input"
+                    value={exp.organization}
+                    onChange={(e) => {
+                      const experiences = [...draft.experiences]
+                      experiences[idx] = { ...exp, organization: e.target.value }
+                      setDraft({ ...draft, experiences })
+                    }}
+                  />
+                </Field>
+                <Field label="Description">
+                  <textarea
+                    className="input min-h-20"
+                    value={exp.description}
+                    onChange={(e) => {
+                      const experiences = [...draft.experiences]
+                      experiences[idx] = { ...exp, description: e.target.value }
+                      setDraft({ ...draft, experiences })
+                    }}
+                  />
+                </Field>
+                <button
+                  type="button"
+                  className="text-xs text-[var(--warn)]"
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      experiences: draft.experiences.filter((_, i) => i !== idx),
+                    })
+                  }
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            {!draft.experiences.length && (
+              <p className="text-sm text-[var(--ink-muted)]">
+                Add work experience — local agent and review use it when filling forms.
+              </p>
+            )}
+          </div>
+
           <button
             type="button"
             className="btn-primary"

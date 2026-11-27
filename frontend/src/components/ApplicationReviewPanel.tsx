@@ -1,35 +1,26 @@
 import { useQuery } from '@tanstack/react-query'
-import { fetchApplicationReview, suggestAnswer } from '../lib/api'
+import { fetchApplicationReview } from '../lib/api'
 import { useState } from 'react'
 
-export function ApplicationReviewPanel({ applicationId }: { applicationId: string }) {
-  const [open, setOpen] = useState(false)
-  const [suggestQ, setSuggestQ] = useState('')
-  const [suggestOut, setSuggestOut] = useState('')
-  const [suggestBusy, setSuggestBusy] = useState(false)
+export function ApplicationReviewPanel({
+  applicationId,
+  defaultOpen = false,
+}: {
+  applicationId: string
+  defaultOpen?: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
 
   const review = useQuery({
     queryKey: ['application-review', applicationId],
     queryFn: () => fetchApplicationReview(applicationId),
     enabled: open,
+    retry: 1,
   })
 
-  const runSuggest = async () => {
-    if (!suggestQ.trim()) return
-    setSuggestBusy(true)
-    try {
-      const res = await suggestAnswer(suggestQ.trim())
-      setSuggestOut(
-        res.answer
-          ? `${res.answer}\n\n(confidence ${res.confidence}${res.needs_manual ? ', needs your edit' : ''})`
-          : 'No suggestion — answer manually and save to memory.',
-      )
-    } catch (err) {
-      setSuggestOut(err instanceof Error ? err.message : 'Suggest failed')
-    } finally {
-      setSuggestBusy(false)
-    }
-  }
+  const formUrl =
+    (review.data?.packet?.job as { canonical_url?: string } | undefined)?.canonical_url ||
+    review.data?.field_preview?.find((f) => f.label === 'Open form URL')?.value
 
   return (
     <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4">
@@ -38,19 +29,32 @@ export function ApplicationReviewPanel({ applicationId }: { applicationId: strin
         className="text-sm font-semibold text-[var(--accent)]"
         onClick={() => setOpen((v) => !v)}
       >
-        {open ? 'Hide full review' : 'Show full review (fields + answers)'}
+        {open ? 'Hide full review' : 'Show full review (fields + experience)'}
       </button>
 
       {open && (
         <div className="mt-3 space-y-4 text-sm">
           {review.isLoading && <p className="text-[var(--ink-muted)]">Loading review…</p>}
           {review.isError && (
-            <p className="text-[var(--warn)]">{(review.error as Error).message}</p>
+            <p className="text-[var(--warn)]">
+              Review failed: {(review.error as Error).message}. Try again after the API wakes.
+            </p>
           )}
           {review.data && (
             <>
+              {formUrl ? (
+                <a
+                  className="btn-primary inline-flex"
+                  href={String(formUrl)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open form
+                </a>
+              ) : null}
+
               <div>
-                <h3 className="font-semibold">Fields that will be used</h3>
+                <h3 className="font-semibold">Fields used for fill</h3>
                 <ul className="mt-2 space-y-1">
                   {review.data.field_preview.map((f) => (
                     <li key={f.label} className="flex gap-2">
@@ -64,41 +68,30 @@ export function ApplicationReviewPanel({ applicationId }: { applicationId: strin
               </div>
 
               <div>
-                <h3 className="font-semibold">Saved Q&A for this profile</h3>
-                <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto">
-                  {(review.data.saved_answers ?? []).map((a, i) => (
-                    <li key={`${a.question}-${i}`} className="rounded-lg bg-white px-3 py-2">
-                      <p className="font-medium">{a.question}</p>
-                      <p className="text-[var(--ink-muted)]">{a.answer}</p>
+                <h3 className="font-semibold">Experience</h3>
+                <ul className="mt-2 space-y-2">
+                  {(
+                    (review.data as { experiences?: Record<string, unknown>[] }).experiences ||
+                    []
+                  ).map((e, i) => (
+                    <li key={i} className="rounded-lg bg-white px-3 py-2">
+                      <p className="font-medium">
+                        {String(e.job_title || '')} @ {String(e.organization || '')}
+                      </p>
+                      <p className="text-xs text-[var(--ink-muted)]">
+                        {String(e.start_date || '')} → {String(e.end_date || 'present')}
+                      </p>
+                      {!!e.description && (
+                        <p className="mt-1 text-[var(--ink-muted)]">{String(e.description)}</p>
+                      )}
                     </li>
                   ))}
-                  {!review.data.saved_answers?.length && (
-                    <li className="text-[var(--ink-muted)]">None yet — assist will save them.</li>
+                  {!(review.data as { experiences?: unknown[] }).experiences?.length && (
+                    <li className="text-[var(--ink-muted)]">
+                      No experience on profile yet — add it under Profile.
+                    </li>
                   )}
                 </ul>
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="font-semibold">Try AI / RAG answer</h3>
-                <input
-                  className="input"
-                  placeholder="Paste a form question…"
-                  value={suggestQ}
-                  onChange={(e) => setSuggestQ(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={suggestBusy || !suggestQ.trim()}
-                  onClick={runSuggest}
-                >
-                  {suggestBusy ? 'Generating…' : 'Suggest answer'}
-                </button>
-                {suggestOut && (
-                  <pre className="whitespace-pre-wrap rounded-lg bg-white p-3 text-xs">
-                    {suggestOut}
-                  </pre>
-                )}
               </div>
             </>
           )}

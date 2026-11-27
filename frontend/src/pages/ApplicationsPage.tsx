@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useState } from 'react'
-import { AnswerMemoryPanel } from '../components/AnswerMemoryPanel'
 import { ApplicationReviewPanel } from '../components/ApplicationReviewPanel'
 import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
@@ -13,16 +12,28 @@ import {
 } from '../lib/api'
 import { ensureExternalUrl } from '../lib/urls'
 
+function stageOf(app: { prepared_payload_json: Record<string, unknown> }) {
+  return String(app.prepared_payload_json?.agent_stage || '')
+}
+
+function isNearSubmit(app: {
+  status: string
+  prepared_payload_json: Record<string, unknown>
+}) {
+  const stage = stageOf(app)
+  return (
+    stage === 'AWAITING_YOUR_SUBMIT' ||
+    (app.status === 'READY_TO_APPLY' && Boolean(app.prepared_payload_json?.agent_result))
+  )
+}
+
 export function ApplicationsPage() {
   const queryClient = useQueryClient()
-  const [searchParams] = useSearchParams()
-  const statusFilter = searchParams.get('status') || ''
   const apps = useQuery({ queryKey: ['applications'], queryFn: fetchApplications })
   const [assistMsg, setAssistMsg] = useState('')
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['applications'] })
-    await queryClient.invalidateQueries({ queryKey: ['answer-memory'] })
     await queryClient.invalidateQueries({ queryKey: ['worker-status'] })
     await queryClient.invalidateQueries({ queryKey: ['jobs'] })
   }
@@ -44,23 +55,32 @@ export function ApplicationsPage() {
     mutationFn: (id: string) => createAssistTask(id),
     onSuccess: (task) => {
       setAssistMsg(
-        `Assist queued (${task.id}). Watch Local agent — your Mac worker should pick it up. Or run: npm run assist -- ${task.application_id}`,
+        `Queued for Local agent apply (${task.id}). Open Local agent → Apply queue.`,
       )
       refresh()
     },
     onError: (err: Error) => setAssistMsg(err.message),
   })
 
-  const list = apps.data ?? []
-  // Hide verify-shell DISCOVERED rows from main tracker
-  const realApps = list.filter((a) => a.status !== 'DISCOVERED')
-  const filtered = statusFilter
-    ? realApps.filter((a) => a.status === statusFilter)
-    : realApps
-  const active = filtered.filter(
-    (a) => a.status !== 'SUBMITTED_BY_USER' && a.status !== 'WITHDRAWN',
+  const list = (apps.data ?? []).filter((a) => {
+    // Hide bare verify shells that were never prepared
+    if (a.status === 'DISCOVERED') {
+      const p = a.prepared_payload_json || {}
+      return Boolean(p.job_title) && !String(p.message || '').includes('verification')
+    }
+    return true
+  })
+
+  const submitted = list.filter((a) => a.status === 'SUBMITTED_BY_USER')
+  const nearSubmit = list.filter(
+    (a) => a.status !== 'SUBMITTED_BY_USER' && a.status !== 'WITHDRAWN' && isNearSubmit(a),
   )
-  const submitted = filtered.filter((a) => a.status === 'SUBMITTED_BY_USER')
+  const unapplied = list.filter(
+    (a) =>
+      a.status !== 'SUBMITTED_BY_USER' &&
+      a.status !== 'WITHDRAWN' &&
+      !isNearSubmit(a),
+  )
 
   return (
     <section className="space-y-6">
@@ -70,17 +90,17 @@ export function ApplicationsPage() {
             Applications
           </h1>
           <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-            Everything you prepare or assist-apply lands here. Jobs list hides roles you already
-            marked submitted.
+            Unapplied = in queue (prepare → approve → assist). Applied / near submit = local agent
+            filled the form and stopped before submit — open the form link to finish.
           </p>
         </div>
         <Link to="/agent" className="btn-secondary">
-          Local agent activity
+          Local agent queues
         </Link>
       </div>
 
       {assistMsg && (
-        <pre className="panel whitespace-pre-wrap p-4 text-sm text-[var(--accent)]">{assistMsg}</pre>
+        <p className="panel px-4 py-3 text-sm text-[var(--accent)]">{assistMsg}</p>
       )}
 
       {apps.isLoading && <p className="text-sm text-[var(--ink-muted)]">Loading…</p>}
@@ -90,60 +110,82 @@ export function ApplicationsPage() {
         </p>
       )}
 
-      {!apps.isLoading && !filtered.length && (
-        <div className="panel p-6 text-sm text-[var(--ink-muted)]">
-          No applications yet. Go to Jobs → Prepare application.
-          <div className="mt-4">
-            <Link to="/jobs?view=all" className="btn-primary">
-              Go to Jobs
-            </Link>
-          </div>
-        </div>
-      )}
+      <Section title={`Unapplied / in queue (${unapplied.length})`}>
+        {!unapplied.length && (
+          <p className="text-sm text-[var(--ink-muted)]">
+            Nothing in queue. From Jobs → Prepare application (only agent-verified active jobs
+            appear there).
+          </p>
+        )}
+        {unapplied.map((app) => (
+          <AppCard
+            key={app.id}
+            app={app}
+            mode="unapplied"
+            onApprove={() => approve.mutate(app.id)}
+            onSubmit={() => submit.mutate(app.id)}
+            onAssist={() => assist.mutate(app.id)}
+            assisting={assist.isPending}
+            onSaveNotes={(notes) => saveNotes.mutate({ id: app.id, notes })}
+          />
+        ))}
+      </Section>
 
-      {!!active.length && (
-        <div className="space-y-4">
-          <h2 className="text-lg font-semibold">In progress ({active.length})</h2>
-          {active.map((app) => (
-            <AppCard
-              key={app.id}
-              app={app}
-              onApprove={() => approve.mutate(app.id)}
-              onSubmit={() => submit.mutate(app.id)}
-              onAssist={() => assist.mutate(app.id)}
-              assisting={assist.isPending}
-              onSaveNotes={(notes) => saveNotes.mutate({ id: app.id, notes })}
-            />
-          ))}
-        </div>
-      )}
+      <Section title={`Applied — near submit / check (${nearSubmit.length})`}>
+        <p className="mb-3 text-sm text-[var(--ink-muted)]">
+          Local agent stopped before the final submit. Open the form, review, submit yourself,
+          then mark submitted.
+        </p>
+        {!nearSubmit.length && (
+          <p className="text-sm text-[var(--ink-muted)]">No forms waiting for your submit yet.</p>
+        )}
+        {nearSubmit.map((app) => (
+          <AppCard
+            key={app.id}
+            app={app}
+            mode="near_submit"
+            onApprove={() => approve.mutate(app.id)}
+            onSubmit={() => submit.mutate(app.id)}
+            onAssist={() => assist.mutate(app.id)}
+            assisting={assist.isPending}
+            onSaveNotes={(notes) => saveNotes.mutate({ id: app.id, notes })}
+          />
+        ))}
+      </Section>
 
-      {!!submitted.length && (
-        <div className="space-y-4">
-          <h2 className="text-lg font-semibold text-[var(--ink-muted)]">
-            Marked submitted ({submitted.length})
-          </h2>
-          {submitted.map((app) => (
-            <AppCard
-              key={app.id}
-              app={app}
-              onApprove={() => approve.mutate(app.id)}
-              onSubmit={() => submit.mutate(app.id)}
-              onAssist={() => assist.mutate(app.id)}
-              assisting={assist.isPending}
-              onSaveNotes={(notes) => saveNotes.mutate({ id: app.id, notes })}
-            />
-          ))}
-        </div>
-      )}
-
-      <AnswerMemoryPanel />
+      <Section title={`Submitted (${submitted.length})`}>
+        {!submitted.length && (
+          <p className="text-sm text-[var(--ink-muted)]">None marked submitted yet.</p>
+        )}
+        {submitted.map((app) => (
+          <AppCard
+            key={app.id}
+            app={app}
+            mode="submitted"
+            onApprove={() => approve.mutate(app.id)}
+            onSubmit={() => submit.mutate(app.id)}
+            onAssist={() => assist.mutate(app.id)}
+            assisting={assist.isPending}
+            onSaveNotes={(notes) => saveNotes.mutate({ id: app.id, notes })}
+          />
+        ))}
+      </Section>
     </section>
+  )
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-3">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      {children}
+    </div>
   )
 }
 
 function AppCard({
   app,
+  mode,
   onApprove,
   onSubmit,
   onAssist,
@@ -155,8 +197,8 @@ function AppCard({
     status: string
     notes: string
     prepared_payload_json: Record<string, unknown>
-    events?: { id: string; event_type: string; description: string }[]
   }
+  mode: 'unapplied' | 'near_submit' | 'submitted'
   onApprove: () => void
   onSubmit: () => void
   onAssist: () => void
@@ -165,14 +207,13 @@ function AppCard({
 }) {
   const payload = app.prepared_payload_json || {}
   const listing = ensureExternalUrl(
-    typeof payload.canonical_url === 'string' ? payload.canonical_url : null,
+    typeof payload.open_form_url === 'string'
+      ? payload.open_form_url
+      : typeof payload.canonical_url === 'string'
+        ? payload.canonical_url
+        : null,
   )
-  const agentStage =
-    typeof payload.agent_stage === 'string'
-      ? payload.agent_stage
-      : typeof payload.agent_status === 'string'
-        ? String(payload.agent_status)
-        : ''
+  const stage = String(payload.agent_stage || '—')
 
   return (
     <article className="panel p-5">
@@ -184,21 +225,26 @@ function AppCard({
           <p className="text-sm text-[var(--ink-muted)]">
             Status: <strong>{app.status}</strong>
             {payload.matched_role ? ` · ${payload.matched_role}` : ''}
-            {agentStage ? ` · agent: ${agentStage}` : ''}
+            {' · '}
+            stage: <strong>{stage}</strong>
           </p>
         </div>
-        <ExternalListingLink href={listing} className="btn-secondary" />
+        {listing && mode === 'near_submit' ? (
+          <a href={listing} target="_blank" rel="noreferrer" className="btn-primary">
+            Open form
+          </a>
+        ) : (
+          <ExternalListingLink href={listing} className="btn-secondary" />
+        )}
       </div>
 
       <p className="mt-3 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
         {typeof payload.message === 'string' && payload.message
           ? payload.message
-          : 'Approve, then Assist apply — Local agent fills; you submit.'}
+          : 'In queue for assist — local agent fills then stops before submit.'}
       </p>
 
-      {!listing && (
-        <p className="mt-2 text-sm text-[var(--warn)]">No real company URL — pick another job.</p>
-      )}
+      <ApplicationReviewPanel applicationId={app.id} defaultOpen={mode === 'near_submit'} />
 
       <label className="mt-4 block text-sm">
         Notes
@@ -211,32 +257,34 @@ function AppCard({
         />
       </label>
 
-      <ApplicationReviewPanel applicationId={app.id} />
-
       <div className="mt-4 flex flex-wrap gap-2">
-        {app.status === 'USER_REVIEW' && (
+        {mode === 'unapplied' && app.status === 'USER_REVIEW' && (
           <button type="button" className="btn-primary" onClick={onApprove}>
             Approve
           </button>
         )}
-        <button
-          type="button"
-          className="btn-primary"
-          disabled={!listing || assisting}
-          onClick={onAssist}
-        >
-          {assisting ? 'Queuing…' : 'Assist apply (local agent)'}
-        </button>
-        {(app.status === 'READY_TO_APPLY' || app.status === 'USER_REVIEW') && (
+        {mode === 'unapplied' && (
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={!listing || assisting}
+            onClick={onAssist}
+          >
+            {assisting ? 'Queuing…' : 'Queue for local agent fill'}
+          </button>
+        )}
+        {(mode === 'near_submit' || mode === 'unapplied') && (
           <button type="button" className="btn-secondary" onClick={onSubmit} disabled={!listing}>
             I submitted on the company site
           </button>
         )}
+        {listing && mode !== 'near_submit' && (
+          <a href={listing} target="_blank" rel="noreferrer" className="btn-secondary">
+            Open listing
+          </a>
+        )}
         <Link to="/agent" className="btn-secondary">
           Watch agent
-        </Link>
-        <Link to="/jobs?view=all" className="btn-secondary">
-          Find another job
         </Link>
       </div>
     </article>
