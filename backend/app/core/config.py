@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
+    # Session pooler host (IPv4). Used to rewrite db.*.supabase.co on Render.
+    supabase_pooler_host: str = "aws-1-ap-northeast-1.pooler.supabase.com"
 
     ai_provider: str = "none"
     ollama_base_url: str = "http://localhost:11434"

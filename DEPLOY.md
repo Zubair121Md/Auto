@@ -18,17 +18,21 @@ Never commit `.env`. Never put the secret key in the frontend.
 
 ## DATABASE_URL for Render (critical)
 
-Supabase **direct** host `db.*.supabase.co` is **IPv6-only**. Render often cannot reach it → `Network is unreachable`.
+Supabase **direct** host `db.*.supabase.co` is **IPv6-only**. Render cannot reach it → `Network is unreachable` / `2406:da14:…`.
 
-Use this **Session pooler** URI (IPv4) as `DATABASE_URL` on Render:
+### Preferred: set pooler URI on Render
 
 ```text
-postgresql://postgres.piaezmpljbabdojmfejs:Zzuubbaaiirr%4012@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres
+DATABASE_URL=postgresql://postgres.piaezmpljbabdojmfejs:Zzuubbaaiirr%4012@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres
+SUPABASE_POOLER_HOST=aws-1-ap-northeast-1.pooler.supabase.com
 ```
 
-- Username must be `postgres.piaezmpljbabdojmfejs` (not bare `postgres`)
-- Keep `%4012` (that is your `@` in the password)
-- Host: `aws-1-ap-northeast-1.pooler.supabase.com` port `5432`
+### Also OK: keep old direct URI
+
+App auto-rewrites `db.piaezmpljbabdojmfejs.supabase.co` → Session pooler (IPv4), as long as
+`SUPABASE_POOLER_HOST` is set (or the known project map in code).
+
+After changing env vars: **Manual Deploy → Deploy latest commit** (do not rely on cache-only restart).
 
 ---
 
