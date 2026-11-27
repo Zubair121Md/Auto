@@ -57,8 +57,8 @@ export function PortalPage() {
           Job portal
         </h1>
         <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-          Discover from 500+ employer career pages (Greenhouse, Lever, Ashby, RSS), extract
-          fields, run QC, then approve listings to publish live.
+          Discover from ~6,000 Greenhouse boards (your CSV + mherzog4 seed), plus Lever / Ashby /
+          RSS. India-only ingest, extract fields, QC, then approve to publish.
         </p>
       </div>
 
