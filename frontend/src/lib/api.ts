@@ -567,6 +567,11 @@ export type ApplicationReview = {
     job: Record<string, unknown>
     candidate: Record<string, unknown>
     resume?: Record<string, unknown>
+    knowledge_base?: {
+      loaded?: boolean
+      chunk_count?: number
+      files?: string[]
+    }
     saved_answers: { question: string; answer: string }[]
     policy?: Record<string, unknown>
   }
