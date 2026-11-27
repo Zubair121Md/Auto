@@ -244,6 +244,7 @@ function ActivityCard({
 }) {
   const formUrl = row.open_form_url || row.url
   const filled = (row.filled || []).map(String).filter(Boolean)
+  const isApply = row.task_type === 'assist_apply'
   const nearSubmit =
     row.status === 'awaiting_approval' ||
     row.status_label?.toLowerCase().includes('waiting for you')
@@ -252,10 +253,20 @@ function ActivityCard({
     <div className="rounded-lg bg-[var(--paper)] px-3 py-3 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="font-medium">
-            {row.title}
-            {row.company ? ` @ ${row.company}` : ''}
-          </p>
+          {isApply && row.application_id ? (
+            <Link
+              to={`/applications/${row.application_id}`}
+              className="font-medium text-[var(--ink)] hover:text-[var(--accent)] hover:underline"
+            >
+              {row.title}
+              {row.company ? ` @ ${row.company}` : ''}
+            </Link>
+          ) : (
+            <p className="font-medium">
+              {row.title}
+              {row.company ? ` @ ${row.company}` : ''}
+            </p>
+          )}
           <p className="text-xs text-[var(--ink-muted)]">
             {row.status_label}
             {row.detail ? ` · ${row.detail}` : ''}
@@ -276,21 +287,18 @@ function ActivityCard({
         </button>
       </div>
 
-      {nearSubmit && formUrl && (
-        <a
-          href={formUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="btn-primary mt-3 inline-flex"
-        >
-          Open form in browser
-        </a>
-      )}
-      {nearSubmit && row.application_id && (
-        <Link to="/applications" className="btn-secondary mt-2 ml-2 inline-flex">
-          Review in Applications
-        </Link>
-      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {isApply && row.application_id && (
+          <Link to={`/applications/${row.application_id}`} className="btn-primary">
+            Open application workspace
+          </Link>
+        )}
+        {formUrl && (
+          <a href={formUrl} target="_blank" rel="noreferrer" className="btn-secondary">
+            {nearSubmit ? 'Open form (where it stopped)' : 'Open listing'}
+          </a>
+        )}
+      </div>
 
       {!!filled.length && (
         <div className="mt-3">

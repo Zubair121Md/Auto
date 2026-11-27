@@ -85,10 +85,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ application_id: applicationId }),
     }),
-  nextTask: (workerId: string) =>
+  nextTask: (workerId: string, taskType?: "verify_posting" | "assist_apply") =>
     json<AgentTask | null>("/api/v1/agent/tasks/next", {
       method: "POST",
-      body: JSON.stringify({ worker_id: workerId }),
+      body: JSON.stringify({
+        worker_id: workerId,
+        ...(taskType ? { task_type: taskType } : {}),
+      }),
     }),
   updateTask: (
     taskId: string,

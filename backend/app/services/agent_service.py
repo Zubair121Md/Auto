@@ -169,30 +169,27 @@ def delete_task(db: Session, task_id: UUID) -> dict[str, str]:
     return {"status": "deleted", "id": str(task_id)}
 
 
-def claim_next_task(db: Session, worker_id: str) -> Optional[AgentTask]:
+def claim_next_task(
+    db: Session, worker_id: str, *, task_type: Optional[str] = None
+) -> Optional[AgentTask]:
     profile = get_or_create_profile(db)
     reclaim_stale_tasks(db, older_than_seconds=90)
-    # Prefer fast verify_posting tasks first so Jobs fill quickly
-    task = (
-        db.query(AgentTask)
-        .filter(
-            AgentTask.candidate_profile_id == profile.id,
-            AgentTask.status == "queued",
-            AgentTask.task_type == "verify_posting",
-        )
-        .order_by(AgentTask.created_at.asc())
-        .first()
+    q = db.query(AgentTask).filter(
+        AgentTask.candidate_profile_id == profile.id,
+        AgentTask.status == "queued",
     )
-    if not task:
+    if task_type:
+        q = q.filter(AgentTask.task_type == task_type)
+        task = q.order_by(AgentTask.created_at.asc()).first()
+    else:
+        # Prefer fast verify_posting tasks first so Jobs fill quickly
         task = (
-            db.query(AgentTask)
-            .filter(
-                AgentTask.candidate_profile_id == profile.id,
-                AgentTask.status == "queued",
-            )
+            q.filter(AgentTask.task_type == "verify_posting")
             .order_by(AgentTask.created_at.asc())
             .first()
         )
+        if not task:
+            task = q.order_by(AgentTask.created_at.asc()).first()
     if not task:
         heartbeat_worker(db, worker_id, status="online")
         return None
@@ -438,10 +435,13 @@ def _task_activity_row(task: AgentTask) -> dict[str, Any]:
     detail = result.get("message") or result.get("reason") or task.last_error or ""
     if task.task_type == "verify_posting" and "active" in result:
         detail = f"{'Active' if result.get('active') else 'Expired/inactive'} — {result.get('reason') or ''}"
+    job_blob = payload.get("job") if isinstance(payload.get("job"), dict) else {}
     open_form = (
         result.get("open_form_url")
         or result.get("final_url")
+        or job_blob.get("canonical_url")
         or url
+        or payload.get("canonical_url")
         or ""
     )
     filled = result.get("filled") or []

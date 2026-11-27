@@ -143,7 +143,9 @@ def list_tasks(db: Session = Depends(get_db)):
 
 @router.post("/tasks/next", response_model=AgentTaskOut | None)
 def next_task(payload: ClaimTaskRequest, db: Session = Depends(get_db)):
-    return agent_service.claim_next_task(db, payload.worker_id)
+    return agent_service.claim_next_task(
+        db, payload.worker_id, task_type=payload.task_type
+    )
 
 
 @router.patch("/tasks/{task_id}", response_model=AgentTaskOut)

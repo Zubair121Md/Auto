@@ -63,6 +63,7 @@ class AgentTaskOut(BaseModel):
 
 class ClaimTaskRequest(BaseModel):
     worker_id: str = "local-mac"
+    task_type: Optional[str] = None  # verify_posting | assist_apply | None=any
 
 
 class UpdateTaskRequest(BaseModel):

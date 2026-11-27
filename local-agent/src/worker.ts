@@ -1,10 +1,8 @@
 /**
- * Long-running local worker:
- * - registers + heartbeats with the API
- * - claims next task (assist_apply or verify_posting)
- * - HTTP-first verify (fast), Playwright only when needed
- *
- * Usage: npm run worker
+ * Parallel local worker:
+ * - verify loop: up to VERIFY_PARALLEL posting checks at once (HTTP-first)
+ * - assist loop: one form-fill at a time (stops before submit)
+ * Both run simultaneously.
  */
 import { api, type AgentTask } from "./api/backendClient.js";
 import { getAdapter } from "./adapters/index.js";
@@ -13,7 +11,8 @@ import { handleOpenQuestions } from "./form/formFiller.js";
 import { verifyPostingActive, verifyPostingHttp } from "./verify/verifyPosting.js";
 
 const workerId = process.env.WORKER_ID || "local-mac";
-const pollMs = Number(process.env.WORKER_POLL_MS || 3000);
+const pollMs = Number(process.env.WORKER_POLL_MS || 2500);
+const VERIFY_PARALLEL = Math.max(1, Number(process.env.VERIFY_PARALLEL || 4));
 
 async function processVerify(task: AgentTask) {
   const url = task.payload_json?.canonical_url || task.payload_json?.job?.canonical_url;
@@ -23,7 +22,6 @@ async function processVerify(task: AgentTask) {
   }
   console.log(`\n[verify] ${task.payload_json.job_title || "job"} → ${url}`);
   await api.updateTask(task.id, { status: "running" });
-  await api.heartbeat(workerId, "busy", { task_id: task.id, task_type: "verify_posting" });
 
   try {
     const http = await verifyPostingHttp(url);
@@ -45,8 +43,6 @@ async function processVerify(task: AgentTask) {
   } catch (err) {
     console.error(err);
     await api.updateTask(task.id, { status: "failed", error: String(err) });
-  } finally {
-    await api.heartbeat(workerId, "online", {});
   }
 }
 
@@ -97,35 +93,53 @@ async function processAssist(task: AgentTask) {
   }
 }
 
-async function tick() {
-  const task = await api.nextTask(workerId);
-  if (!task) return false;
-  const type = task.task_type || "assist_apply";
-  if (type === "verify_posting") await processVerify(task);
-  else await processAssist(task);
-  return true;
+async function verifyLoop() {
+  const inFlight = new Set<Promise<void>>();
+  for (;;) {
+    try {
+      while (inFlight.size < VERIFY_PARALLEL) {
+        const task = await api.nextTask(`${workerId}-v`, "verify_posting");
+        if (!task) break;
+        const p = processVerify(task).finally(() => inFlight.delete(p));
+        inFlight.add(p);
+      }
+      if (inFlight.size === 0) {
+        await new Promise((r) => setTimeout(r, pollMs));
+      } else {
+        await Promise.race(inFlight);
+      }
+    } catch (err) {
+      console.error("verifyLoop error", err);
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  }
+}
+
+async function assistLoop() {
+  for (;;) {
+    try {
+      const task = await api.nextTask(`${workerId}-a`, "assist_apply");
+      if (task) await processAssist(task);
+      else await new Promise((r) => setTimeout(r, pollMs));
+    } catch (err) {
+      console.error("assistLoop error", err);
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  }
 }
 
 async function main() {
-  console.log("ApplyPilot local worker");
+  console.log("ApplyPilot local worker (parallel)");
   console.log(`API: ${process.env.BACKEND_API_URL || "http://127.0.0.1:8000"}`);
-  console.log(`Worker id: ${workerId}`);
+  console.log(`Worker id: ${workerId} · verify parallel=${VERIFY_PARALLEL}`);
   await api.registerWorker(workerId, process.platform);
-  console.log("Registered. Prefer verify_posting; HTTP-first checks for speed.\n");
+  console.log("Registered. Verify + assist loops running together.\n");
 
   setInterval(() => {
     api.heartbeat(workerId, "online").catch((err) => console.warn("heartbeat failed", err));
   }, 45_000);
 
-  for (;;) {
-    try {
-      const worked = await tick();
-      if (!worked) await new Promise((r) => setTimeout(r, pollMs));
-    } catch (err) {
-      console.error("tick error", err);
-      await new Promise((r) => setTimeout(r, pollMs));
-    }
-  }
+  await Promise.all([verifyLoop(), assistLoop()]);
 }
 
 main().catch((err) => {

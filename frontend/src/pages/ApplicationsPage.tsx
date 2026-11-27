@@ -226,9 +226,9 @@ function AppCard({
     <article className="panel p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">
+          <Link to={`/applications/${app.id}`} className="text-lg font-semibold hover:underline">
             {String(payload.job_title || 'Role')} @ {String(payload.company_name || 'Company')}
-          </h2>
+          </Link>
           <p className="text-sm text-[var(--ink-muted)]">
             Status: <strong>{app.status}</strong>
             {payload.matched_role ? ` · ${payload.matched_role}` : ''}
@@ -236,13 +236,18 @@ function AppCard({
             stage: <strong>{stage}</strong>
           </p>
         </div>
-        {listing && mode === 'near_submit' ? (
-          <a href={listing} target="_blank" rel="noreferrer" className="btn-primary">
-            Open form in browser
-          </a>
-        ) : (
-          <ExternalListingLink href={listing} className="btn-secondary" />
-        )}
+        <div className="flex flex-wrap gap-2">
+          <Link to={`/applications/${app.id}`} className="btn-primary">
+            Open workspace
+          </Link>
+          {listing && mode === 'near_submit' ? (
+            <a href={listing} target="_blank" rel="noreferrer" className="btn-secondary">
+              Open form in browser
+            </a>
+          ) : (
+            <ExternalListingLink href={listing} className="btn-secondary" />
+          )}
+        </div>
       </div>
 
       <p className="mt-3 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
