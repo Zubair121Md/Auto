@@ -25,6 +25,9 @@ def canonicalize_url(url: str) -> str:
     if not url:
         return ""
     parsed = urlparse(url.strip())
+    host = (parsed.netloc or "").lower()
+    if host in {"example.com", "www.example.com", "example.org", "example.net"}:
+        return ""
     query = [
         (k, v)
         for k, v in parse_qsl(parsed.query, keep_blank_values=True)

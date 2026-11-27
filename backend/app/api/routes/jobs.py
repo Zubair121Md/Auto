@@ -67,6 +67,12 @@ def jobs_stats(db: Session = Depends(get_db)) -> dict:
     return job_service.job_stats(db)
 
 
+@router.post("/jobs/cleanup-placeholders")
+def cleanup_placeholders(db: Session = Depends(get_db)) -> dict:
+    """Remove example.com / about:blank test jobs so Open listing only hits real sites."""
+    return job_service.cleanup_placeholder_jobs(db)
+
+
 @router.get("/jobs", response_model=list[JobOut])
 def list_jobs(
     q: Optional[str] = None,

@@ -296,16 +296,64 @@ def _ingest_records(
 
 
 def job_stats(db: Session) -> dict[str, Any]:
-    total = db.query(Job).count()
-    interested = db.query(Job).filter(Job.user_state == "interested").count()
-    saved = db.query(Job).filter(Job.user_state == "saved").count()
-    strong = db.query(Job).filter(Job.match_score >= 55).count()
+    total = db.query(Job).filter(Job.status != "expired").count()
+    interested = db.query(Job).filter(Job.user_state == "interested", Job.status != "expired").count()
+    saved = db.query(Job).filter(Job.user_state == "saved", Job.status != "expired").count()
+    strong = db.query(Job).filter(Job.match_score >= 55, Job.status != "expired").count()
+    with_real_url = (
+        db.query(Job)
+        .filter(
+            Job.status != "expired",
+            Job.canonical_url.isnot(None),
+            ~Job.canonical_url.ilike("%example.com%"),
+            Job.canonical_url != "about:blank",
+            Job.canonical_url.ilike("http%"),
+        )
+        .count()
+    )
     return {
         "jobs_total": total,
         "strong_matches": strong,
         "interested": interested,
         "saved": saved,
+        "openable_listings": with_real_url,
     }
+
+
+PLACEHOLDER_URL_FRAGMENTS = (
+    "example.com",
+    "example.org",
+    "example.net",
+    "about:blank",
+)
+
+
+def cleanup_placeholder_jobs(db: Session) -> dict[str, int]:
+    """Expire test/placeholder jobs and drop applications that only point at them."""
+    from app.models.application import Application
+
+    expired = 0
+    jobs = db.query(Job).all()
+    bad_ids: list = []
+    for job in jobs:
+        url = (job.canonical_url or "").lower()
+        if any(frag in url for frag in PLACEHOLDER_URL_FRAGMENTS) or not url.startswith("http"):
+            if job.status != "expired":
+                job.status = "expired"
+                job.portal_status = "qc_failed"
+                job.qc_json = {**(job.qc_json or {}), "issues": ["placeholder_url"]}
+                expired += 1
+            bad_ids.append(job.id)
+
+    removed_apps = 0
+    if bad_ids:
+        removed_apps = (
+            db.query(Application)
+            .filter(Application.job_id.in_(bad_ids))
+            .delete(synchronize_session=False)
+        )
+    db.commit()
+    return {"expired_jobs": expired, "removed_applications": int(removed_apps or 0)}
 
 
 def list_jobs(
@@ -323,6 +371,12 @@ def list_jobs(
     india_only: bool = True,
 ) -> list[Job]:
     query = db.query(Job).filter(Job.status != "expired")
+    # Hide placeholder/test listing URLs from the feed
+    query = query.filter(
+        ~Job.canonical_url.ilike("%example.com%"),
+        ~Job.canonical_url.ilike("%example.org%"),
+        Job.canonical_url != "about:blank",
+    )
     if q:
         like = f"%{q}%"
         query = query.filter(

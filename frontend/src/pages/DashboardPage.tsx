@@ -64,8 +64,27 @@ export function DashboardPage() {
         <StatCard label="Jobs in pipeline" value={String(stats.data?.jobs_total ?? '—')} />
         <StatCard label="Strong matches" value={String(stats.data?.strong_matches ?? '—')} />
         <StatCard label="Interested" value={String(stats.data?.interested ?? '—')} />
-        <StatCard label="Saved" value={String(stats.data?.saved ?? '—')} />
+        <StatCard label="Openable listings" value={String((stats.data as { openable_listings?: number } | undefined)?.openable_listings ?? '—')} />
         <StatCard label="Awaiting your approval" value={String(pendingReview)} />
+      </div>
+
+      <div className="panel p-5 text-sm text-[var(--ink-muted)]">
+        <p className="font-semibold text-[var(--ink)]">How to apply</p>
+        <ol className="mt-2 list-decimal space-y-1 pl-5">
+          <li>
+            <Link className="text-[var(--accent)] underline" to="/jobs">
+              Jobs
+            </Link>{' '}
+            → pick a role → <strong>Prepare application</strong>
+          </li>
+          <li>
+            <Link className="text-[var(--accent)] underline" to="/applications">
+              Applications
+            </Link>{' '}
+            → Approve → <strong>Open listing</strong> on the company site
+          </li>
+          <li>Submit on their site, then mark “I submitted” here</li>
+        </ol>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

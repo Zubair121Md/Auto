@@ -7,13 +7,17 @@ type Props = {
   children?: ReactNode
 }
 
-/** Always opens the original job URL in a new tab (never SPA-routed). */
+/** Opens the real company job URL. Blocks example.com / blank placeholders. */
 export function ExternalListingLink({ href, className, children = 'Open listing' }: Props) {
   const url = ensureExternalUrl(href)
   if (!url) {
     return (
-      <span className={className} title="No public listing URL" style={{ opacity: 0.55 }}>
-        No listing URL
+      <span
+        className={className}
+        title="This job has no real company URL (test/placeholder link removed)"
+        style={{ opacity: 0.6, cursor: 'default' }}
+      >
+        Listing unavailable
       </span>
     )
   }
