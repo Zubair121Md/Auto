@@ -15,13 +15,13 @@ export type DetectedField = {
 
 /**
  * Scan visible form controls and resolve associated labels.
- * Uses a string function body so tsx/esbuild cannot inject `__name` into the page VM.
+ * Must be a string IIFE — passing a Function lets tsx inject `__name` into the page VM.
  */
 export async function detectFields(page: Page, limit = 40): Promise<DetectedField[]> {
-  return page.evaluate(
-    new Function(
-      "max",
-      `const nodes = Array.from(
+  const max = Math.max(1, Math.min(200, Number(limit) || 40));
+  const expression = `(() => {
+    const max = ${max};
+    const nodes = Array.from(
       document.querySelectorAll("input:not([type=hidden]), textarea, select")
     ).filter((el) => {
       const style = window.getComputedStyle(el);
@@ -66,8 +66,8 @@ export async function detectFields(page: Page, limit = 40): Promise<DetectedFiel
         required: !!(el.required || el.getAttribute("aria-required") === "true"),
         value: "value" in el ? String(el.value || "") : "",
       };
-    });`
-    ) as (max: number) => DetectedField[],
-    limit
-  );
+    });
+  })()`;
+
+  return page.evaluate(expression) as Promise<DetectedField[]>;
 }

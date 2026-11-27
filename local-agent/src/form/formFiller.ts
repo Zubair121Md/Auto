@@ -104,19 +104,16 @@ export async function handleOpenQuestions(
     const aria = (await area.getAttribute("aria-label")) || "";
     let labelText = aria || placeholder || name || id;
     try {
-      // String evaluate avoids tsx injecting __name into the browser context
-      const labelled = await area.evaluate(
-        new Function(
-          "el",
-          `const eid = el.getAttribute("id");
+      // String-only evaluate — Function args get tsx `__name` and crash in the page VM
+      const labelled = await area.evaluate(`(el) => {
+          const eid = el.getAttribute("id");
           if (eid) {
             const lab = document.querySelector('label[for="' + CSS.escape(eid) + '"]');
             if (lab && lab.textContent) return lab.textContent.trim();
           }
           const parentLabel = el.closest("label");
-          return (parentLabel && parentLabel.textContent ? parentLabel.textContent.trim() : "") || "";`
-        ) as (el: Element) => string
-      );
+          return (parentLabel && parentLabel.textContent ? parentLabel.textContent.trim() : "") || "";
+        }`);
       if (labelled) labelText = labelled;
     } catch {
       /* ignore */
