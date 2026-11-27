@@ -24,19 +24,48 @@ async function json<T>(response: Response): Promise<T> {
   return response.json()
 }
 
+/** Render free tier can sleep — retry with long timeout so the UI recovers. */
+async function apiFetch(path: string, init?: RequestInit, retries = 2): Promise<Response> {
+  let lastError: unknown
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 55_000)
+    try {
+      const response = await fetch(apiUrl(path), {
+        ...init,
+        signal: controller.signal,
+      })
+      clearTimeout(timer)
+      return response
+    } catch (err) {
+      clearTimeout(timer)
+      lastError = err
+      // brief pause then retry (helps after Render wake)
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)))
+      }
+    }
+  }
+  const message =
+    lastError instanceof Error && lastError.name === 'AbortError'
+      ? 'API timed out — Render may be waking from sleep. Wait ~30s and refresh.'
+      : `API unreachable (${lastError instanceof Error ? lastError.message : 'network error'}). If using free Render, wait for wake and retry.`
+  throw new Error(message)
+}
+
 export async function fetchHealth(): Promise<HealthResponse> {
-  return json(await fetch(apiUrl('/health')))
+  return json(await apiFetch('/health'))
 }
 
 export async function fetchProfile(): Promise<Profile> {
-  return json(await fetch(apiUrl('/api/v1/profile')))
+  return json(await apiFetch('/api/v1/profile'))
 }
 
 export async function saveProfile(
   payload: Omit<Profile, 'id' | 'role_profiles' | 'created_at' | 'updated_at'>,
 ): Promise<Profile> {
   return json(
-    await fetch(apiUrl('/api/v1/profile'), {
+    await apiFetch('/api/v1/profile', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -50,7 +79,7 @@ export async function saveRoleProfile(
   const { id, ...body } = role
   const url = id ? `/api/v1/profile/roles/${id}` : '/api/v1/profile/roles'
   return json(
-    await fetch(apiUrl(url), {
+    await apiFetch(url, {
       method: id ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -59,7 +88,7 @@ export async function saveRoleProfile(
 }
 
 export async function fetchResumes(): Promise<Resume[]> {
-  return json(await fetch(apiUrl('/api/v1/resumes')))
+  return json(await apiFetch('/api/v1/resumes'))
 }
 
 export async function uploadResume(input: {
@@ -75,7 +104,7 @@ export async function uploadResume(input: {
   if (input.role_slug) form.append('role_slug', input.role_slug)
   form.append('is_master', String(Boolean(input.is_master)))
   form.append('link_to_role', String(input.link_to_role ?? true))
-  return json(await fetch(apiUrl('/api/v1/resumes/upload'), { method: 'POST', body: form }))
+  return json(await apiFetch('/api/v1/resumes/upload', { method: 'POST', body: form }))
 }
 
 export async function checkLpa(
@@ -83,7 +112,7 @@ export async function checkLpa(
   jobDescription: string,
 ): Promise<LpaCheckResult> {
   return json(
-    await fetch(apiUrl('/api/v1/profile/lpa-check'), {
+    await apiFetch('/api/v1/profile/lpa-check', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -95,7 +124,7 @@ export async function checkLpa(
 }
 
 export async function fetchIntegrations(): Promise<SourceIntegration[]> {
-  return json(await fetch(apiUrl('/api/v1/integrations')))
+  return json(await apiFetch('/api/v1/integrations'))
 }
 
 export async function fetchJobs(
@@ -106,11 +135,11 @@ export async function fetchJobs(
     if (value !== undefined && value !== '') qs.set(key, String(value))
   })
   const suffix = qs.toString() ? `?${qs}` : ''
-  return json(await fetch(apiUrl(`/api/v1/jobs${suffix}`)))
+  return json(await apiFetch(`/api/v1/jobs${suffix}`))
 }
 
 export async function fetchJob(id: string): Promise<Job> {
-  return json(await fetch(apiUrl(`/api/v1/jobs/${id}`)))
+  return json(await apiFetch(`/api/v1/jobs/${id}`))
 }
 
 export async function importJob(payload: {
@@ -121,7 +150,7 @@ export async function importJob(payload: {
   description_text?: string
 }): Promise<Job> {
   return json(
-    await fetch(apiUrl('/api/v1/jobs/import'), {
+    await apiFetch('/api/v1/jobs/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -136,7 +165,7 @@ export async function searchRemoteJobs(payload: {
   sources?: string
 }): Promise<JobSearchResult> {
   return json(
-    await fetch(apiUrl('/api/v1/jobs/search'), {
+    await apiFetch('/api/v1/jobs/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -155,7 +184,7 @@ export async function discoverJobs(payload: {
   sources?: string
 } = {}): Promise<JobSearchResult> {
   return json(
-    await fetch(apiUrl('/api/v1/jobs/discover'), {
+    await apiFetch('/api/v1/jobs/discover', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -174,14 +203,14 @@ export async function fetchJobStats(): Promise<{
   interested: number
   saved: number
 }> {
-  return json(await fetch(apiUrl('/api/v1/jobs/stats')))
+  return json(await apiFetch('/api/v1/jobs/stats'))
 }
 
 export async function updateJobState(
   id: string,
   action: 'save' | 'dismiss' | 'interested' | 'match',
 ): Promise<Job> {
-  return json(await fetch(apiUrl(`/api/v1/jobs/${id}/${action}`), { method: 'POST' }))
+  return json(await apiFetch(`/api/v1/jobs/${id}/${action}`, { method: 'POST' }))
 }
 
 export type AppSettings = {
@@ -215,14 +244,14 @@ export type AppSettings = {
 }
 
 export async function fetchSettings(): Promise<AppSettings> {
-  return json(await fetch(apiUrl('/api/v1/settings')))
+  return json(await apiFetch('/api/v1/settings'))
 }
 
 export async function updateScheduler(
   interval_minutes: number,
 ): Promise<AppSettings['scheduler']> {
   return json(
-    await fetch(apiUrl('/api/v1/settings/scheduler'), {
+    await apiFetch('/api/v1/settings/scheduler', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ interval_minutes }),
@@ -255,7 +284,7 @@ export type Application = {
 }
 
 export async function fetchApplications(): Promise<Application[]> {
-  return json(await fetch(apiUrl('/api/v1/applications')))
+  return json(await apiFetch('/api/v1/applications'))
 }
 
 export async function prepareApplication(
@@ -263,7 +292,7 @@ export async function prepareApplication(
   notes = '',
 ): Promise<Application> {
   return json(
-    await fetch(apiUrl('/api/v1/applications/prepare'), {
+    await apiFetch('/api/v1/applications/prepare', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ job_id: jobId, notes }),
@@ -272,12 +301,12 @@ export async function prepareApplication(
 }
 
 export async function approveApplication(id: string): Promise<Application> {
-  return json(await fetch(apiUrl(`/api/v1/applications/${id}/approve`), { method: 'POST' }))
+  return json(await apiFetch(`/api/v1/applications/${id}/approve`, { method: 'POST' }))
 }
 
 export async function markApplicationSubmitted(id: string): Promise<Application> {
   return json(
-    await fetch(apiUrl(`/api/v1/applications/${id}/mark-submitted`), { method: 'POST' }),
+    await apiFetch(`/api/v1/applications/${id}/mark-submitted`, { method: 'POST' }),
   )
 }
 
@@ -291,7 +320,7 @@ export async function updateApplication(
   },
 ): Promise<Application> {
   return json(
-    await fetch(apiUrl(`/api/v1/applications/${id}`), {
+    await apiFetch(`/api/v1/applications/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -323,11 +352,11 @@ export type EmployerBoard = {
 }
 
 export async function fetchEmployerStats(): Promise<EmployerStats> {
-  return json(await fetch(apiUrl('/api/v1/employers/stats')))
+  return json(await apiFetch('/api/v1/employers/stats'))
 }
 
 export async function syncEmployers(): Promise<Record<string, number>> {
-  return json(await fetch(apiUrl('/api/v1/employers/sync'), { method: 'POST' }))
+  return json(await apiFetch('/api/v1/employers/sync', { method: 'POST' }))
 }
 
 export async function fetchEmployers(params: {
@@ -339,7 +368,7 @@ export async function fetchEmployers(params: {
   if (params.ats_type) qs.set('ats_type', params.ats_type)
   if (params.region) qs.set('region', params.region)
   qs.set('limit', String(params.limit ?? 50))
-  return json(await fetch(apiUrl(`/api/v1/employers?${qs}`)))
+  return json(await apiFetch(`/api/v1/employers?${qs}`))
 }
 
 export async function crawlEmployers(payload: {
@@ -355,7 +384,7 @@ export async function crawlEmployers(payload: {
   message: string
 }> {
   return json(
-    await fetch(apiUrl('/api/v1/employers/crawl'), {
+    await apiFetch('/api/v1/employers/crawl', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -369,22 +398,22 @@ export async function crawlEmployers(payload: {
 }
 
 export async function fetchPortalQueue(): Promise<Job[]> {
-  return json(await fetch(apiUrl('/api/v1/portal/queue')))
+  return json(await apiFetch('/api/v1/portal/queue'))
 }
 
 export async function fetchPortalListings(status = 'published'): Promise<Job[]> {
-  return json(await fetch(apiUrl(`/api/v1/portal/listings?status=${status}`)))
+  return json(await apiFetch(`/api/v1/portal/listings?status=${status}`))
 }
 
 export async function publishPortalListing(jobId: string): Promise<Job> {
   return json(
-    await fetch(apiUrl(`/api/v1/portal/listings/${jobId}/publish`), { method: 'POST' }),
+    await apiFetch(`/api/v1/portal/listings/${jobId}/publish`, { method: 'POST' }),
   )
 }
 
 export async function rejectPortalListing(jobId: string, reason = ''): Promise<Job> {
   return json(
-    await fetch(apiUrl(`/api/v1/portal/listings/${jobId}/reject`), {
+    await apiFetch(`/api/v1/portal/listings/${jobId}/reject`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason }),
@@ -411,7 +440,7 @@ export type AgentTask = {
 
 export async function createAssistTask(applicationId: string): Promise<AgentTask> {
   return json(
-    await fetch(apiUrl('/api/v1/agent/tasks'), {
+    await apiFetch('/api/v1/agent/tasks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ application_id: applicationId }),
@@ -420,12 +449,12 @@ export async function createAssistTask(applicationId: string): Promise<AgentTask
 }
 
 export async function fetchAnswerMemory(): Promise<AnswerMemory[]> {
-  return json(await fetch(apiUrl('/api/v1/agent/answers')))
+  return json(await apiFetch('/api/v1/agent/answers'))
 }
 
 export async function saveAnswerMemory(question: string, answer: string): Promise<AnswerMemory> {
   return json(
-    await fetch(apiUrl('/api/v1/agent/answers'), {
+    await apiFetch('/api/v1/agent/answers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question, answer, source: 'manual' }),
@@ -440,7 +469,7 @@ export async function suggestAnswer(question: string): Promise<{
   sources: { source: string; title: string }[]
 }> {
   return json(
-    await fetch(apiUrl('/api/v1/agent/answers/suggest'), {
+    await apiFetch('/api/v1/agent/answers/suggest', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question }),

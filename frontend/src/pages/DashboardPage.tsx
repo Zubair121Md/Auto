@@ -92,8 +92,12 @@ export function DashboardPage() {
           <h2 className="font-semibold">Live system</h2>
           {health.isError && (
             <p className="mt-2 text-sm text-[var(--warn)]">
-              API unreachable — check Render / Vercel proxy.
+              API timed out or sleeping (free Render). Wait ~30–60s and refresh — first wake is
+              slow. {(health.error as Error)?.message}
             </p>
+          )}
+          {health.isLoading && (
+            <p className="mt-2 text-sm text-[var(--ink-muted)]">Checking API (may wake Render)…</p>
           )}
           {health.data && (
             <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">

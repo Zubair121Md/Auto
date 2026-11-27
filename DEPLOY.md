@@ -111,22 +111,26 @@ The Docker CMD already runs `alembic upgrade head` then starts uvicorn.
 
 API: `https://auto-6myx.onrender.com`
 
-### Recommended (no CORS pain): proxy via `frontend/vercel.json`
-1. On **Vercel** → Environment Variables:
-   - **Delete** `VITE_API_BASE` (or set it to empty)
-2. Redeploy Vercel so rewrites proxy `/api/*` and `/health` to Render.
-3. On **Render** → Environment (still set this):
-   ```text
-   APP_CORS_ORIGINS=https://auto-lovat-gamma.vercel.app,http://localhost:5173
-   ```
-4. Redeploy Render after pulling latest (CORS defaults now include Vercel).
+### Recommended: browser → Render directly (avoids Vercel proxy timeouts)
 
-### Alternative: direct browser → Render
+Free Render sleeps when idle. Vercel’s rewrite proxy often **times out** during wake.
+Production build uses `frontend/.env.production`:
+
 ```text
 VITE_API_BASE=https://auto-6myx.onrender.com
+```
+
+On **Render** ensure:
+
+```text
 APP_CORS_ORIGINS=https://auto-lovat-gamma.vercel.app,http://localhost:5173
 ```
-Both must be set; then redeploy both.
+
+A GitHub Action pings `/health` every 10 minutes to reduce sleep.
+
+### Fallback: proxy via `frontend/vercel.json`
+
+Leave `VITE_API_BASE` empty so `/api/*` rewrites to Render (fine for local-like tests; cold starts may still time out).
 
 ---
 

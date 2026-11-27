@@ -1,0 +1,26 @@
+name: Keep Render awake
+
+# Free Render services sleep after idle; ping health so the dashboard stays responsive.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake API
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -sS -o /tmp/h.json -w "%{http_code}" --max-time 90 \
+              "https://auto-6myx.onrender.com/health" || echo "000")
+            echo "attempt $i -> $code"
+            if [ "$code" = "200" ]; then
+              cat /tmp/h.json
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Render still not awake after retries"
+          exit 0
