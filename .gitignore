@@ -21,6 +21,11 @@ node_modules/
 frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
+local-agent/data/
+local-agent/.env
+
+# Playwright local browser profile (never commit sessions)
+**/browser-profile/
 
 # Storage (user documents)
 storage/resumes/*
