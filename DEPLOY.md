@@ -1,102 +1,140 @@
-# Deploy ApplyPilot AI (Supabase + host)
+# Deploy ApplyPilot AI (Supabase + Render)
 
-## What I need from you to finish cloud deploy
+## Security first
 
-Send these (chat is fine; rotate passwords if you paste them in clear text):
+You pasted API keys in chat. After deploy works, **rotate** them in Supabase → Project Settings → API Keys.
 
-1. **Supabase Database URI**  
-   Supabase → Project Settings → Database → Connection string → **URI**  
-   Prefer **Session mode** pooler for a long-running API.
-
-2. **Frontend host URL** you’ll use (e.g. `https://applypilot.vercel.app`) so we can set CORS.
-
-3. **Where to run the API** (pick one):
-   - Railway
-   - Render
-   - Fly.io
-   - Your own VPS
-
-4. Optional later:
-   - `SUPABASE_URL` + `SUPABASE_ANON_KEY` (for Storage)
-   - `OPENAI_API_KEY` if you want hosted AI
-
-I cannot create your Supabase project or push to Railway/Vercel without your account login / tokens.
+Never commit `.env`. Never put the secret key in the frontend.
 
 ---
 
-## Recommended layout
+## What you already have
 
-| Piece | Service |
+| Item | Value |
 |---|---|
-| Postgres | **Supabase** |
-| API (FastAPI) | Railway / Render / Fly |
-| Frontend (Vite/React) | Vercel / Netlify |
-| Resume files | API disk volume **or** Supabase Storage (next) |
+| Project URL | `https://piaezmpljbabdojmfejs.supabase.co` |
+| Publishable key | saved locally in `.env` as `SUPABASE_ANON_KEY` |
+| Secret key | saved locally in `.env` as `SUPABASE_SERVICE_ROLE_KEY` |
+
+## What is still missing (required)
+
+**Postgres Database URI** — the API keys above are **not** enough for FastAPI/SQLAlchemy.
+
+1. Open Supabase → **Project Settings → Database**
+2. **Connection string → URI**
+3. Choose **Session pooler** (good for Render)
+4. Replace `[YOUR-PASSWORD]` with the database password you set at project creation  
+   (Reset password there if you forgot it)
+5. It looks like:
+   ```text
+   postgresql://postgres.piaezmpljbabdojmfejs:YOUR_PASSWORD@aws-0-ap-south-1.pooler.supabase.com:5432/postgres
+   ```
+6. Paste that URI here (or into Render env as `DATABASE_URL`)
 
 ---
 
-## Supabase setup (you)
+## What to do on Render (API)
 
-1. Create a free Supabase project.
-2. Copy the Database URI into `DATABASE_URL`.
-3. From your machine (or CI):
+### A. Create a Web Service
 
-```bash
-cd backend
-alembic upgrade head
+1. Go to [https://dashboard.render.com](https://dashboard.render.com)
+2. **New → Web Service**
+3. Connect GitHub → select **`Zubair121Md/Auto`**
+4. Settings:
+
+| Field | Value |
+|---|---|
+| Name | `applypilot-api` |
+| Region | Singapore (or closest to you) |
+| Runtime | **Docker** |
+| Dockerfile path | `./Dockerfile.api` |
+| Branch | `master` |
+| Instance | Free (or Starter) |
+
+### B. Environment variables on Render
+
+Add these in **Environment**:
+
+```text
+APP_ENV=production
+APP_HOST=0.0.0.0
+APP_PORT=8000
+APP_CORS_ORIGINS=https://YOUR-FRONTEND-URL
+
+DATABASE_URL=postgresql://postgres.piaezmpljbabdojmfejs:YOUR_DB_PASSWORD@HOST:5432/postgres
+
+SUPABASE_URL=https://piaezmpljbabdojmfejs.supabase.co
+SUPABASE_ANON_KEY=your_publishable_key
+SUPABASE_SERVICE_ROLE_KEY=your_secret_key
+
+REQUIRE_USER_APPROVAL_BEFORE_SUBMIT=true
+SOURCE_REQUEST_GAP_SECONDS=8
+SCHEDULER_ENABLED=true
+SCHEDULER_INTERVAL_MINUTES=60
+SCHEDULER_DEFAULT_QUERY=python OR analyst OR developer
+SCHEDULER_SEARCH_LIMIT=20
+STORAGE_DIR=/app/storage
+LOG_LEVEL=INFO
 ```
 
-4. Confirm tables exist in Supabase Table Editor.
+Notes:
+- Paste the **real** Database URI into `DATABASE_URL` (app auto-normalizes `postgres://` → `postgresql+psycopg://`).
+- After the frontend is live, set `APP_CORS_ORIGINS` to that exact HTTPS origin (comma-separate if multiple).
+- Free Render disks are ephemeral — resume uploads may reset on restart until Supabase Storage is wired.
+
+### C. Deploy
+
+Click **Create Web Service**. Wait for build.  
+Health check path: `/health`  
+When green, open: `https://applypilot-api.onrender.com/health` (your URL may differ).
+
+The Docker CMD already runs `alembic upgrade head` then starts uvicorn.
 
 ---
 
-## API deploy (Docker)
+## Frontend on Render (optional second service)
+
+**Option 1 — Static Site (simplest after adding API base URL)**  
+Or keep frontend on **Vercel**.
+
+For a quick Render Static Site:
+
+1. **New → Static Site** from same repo
+2. Root directory: `frontend`
+3. Build: `npm install && npm run build`
+4. Publish: `dist`
+
+You will also need the frontend to call the Render API URL (proxy or `VITE_API_BASE`). If you want, after the API is live send me the Render API URL and I’ll wire that.
+
+---
+
+## Recommended split
+
+| Piece | Where |
+|---|---|
+| Postgres | Supabase |
+| API | **Render Web Service** (Docker / `Dockerfile.api`) |
+| Frontend | Vercel **or** Render Static Site |
+| Files | later: Supabase Storage |
+
+---
+
+## After API is live — checklist
+
+1. `curl https://YOUR-API.onrender.com/health` → `"database":"connected"`
+2. `curl https://YOUR-API.onrender.com/api/v1/settings`
+3. In Supabase **Table Editor**, confirm tables (`candidate_profiles`, `jobs`, …)
+4. Set CORS to your frontend URL
+5. Rotate keys you pasted in chat
+
+---
+
+## Local smoke test (once you have DATABASE_URI)
 
 ```bash
-docker build -f Dockerfile.api -t applypilot-api .
-docker run --env-file .env -p 8000:8000 applypilot-api
-```
-
-Set at least: `DATABASE_URL`, `APP_CORS_ORIGINS`, `APP_ENV=production`, `APP_HOST=0.0.0.0`.
-
----
-
-## Frontend deploy
-
-```bash
-cd frontend
-# Point API calls at your deployed API — set VITE_API_BASE if you add it,
-# or keep same-origin reverse proxy.
-npm run build
-```
-
-For Vercel: deploy `frontend/` and set rewrites `/api/*` and `/health` to the API URL.
-
----
-
-## Timer / polite pacing (what we do and don’t do)
-
-**We do**
-- Gap between calls to the same permitted API (`SOURCE_REQUEST_GAP_SECONDS`, default 8s)
-- Scheduled Remotive search every N minutes (default 60, minimum 15)
-- Human approval before any final application submit
-
-**We do not**
-- Bypass CAPTCHA / MFA / bot detection
-- Scrape LinkedIn / Naukri / Indeed behind login
-- Add stealth browsers or “look human” evasion tricks
-
-Manual import remains the path for those portals.
-
----
-
-## Local → Supabase smoke test
-
-```bash
-# .env DATABASE_URL=<supabase uri>
+# put URI in .env as DATABASE_URL=...
 source .venv/bin/activate
 cd backend && alembic upgrade head
-uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
-curl http://127.0.0.1:8000/health
-curl http://127.0.0.1:8000/api/v1/settings
+uvicorn app.main:app --app-dir . --host 127.0.0.1 --port 8000
+# from repo root use: uvicorn app.main:app --app-dir backend ...
 ```

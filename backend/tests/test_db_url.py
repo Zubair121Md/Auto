@@ -11,3 +11,14 @@ def test_supabase_postgres_scheme_normalized():
 def test_already_psycopg_unchanged_driver():
     raw = "postgresql+psycopg://u:p@localhost:5432/db"
     assert normalize_database_url(raw) == raw
+
+
+def test_supabase_adds_sslmode():
+    raw = (
+        "postgresql://postgres:Zzuubbaaiirr%4012@"
+        "db.piaezmpljbabdojmfejs.supabase.co:5432/postgres"
+    )
+    out = normalize_database_url(raw)
+    assert out.startswith("postgresql+psycopg://")
+    assert "sslmode=require" in out
+    assert "%4012" in out  # encoded @ in password must survive

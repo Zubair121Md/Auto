@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
 
 def normalize_database_url(url: str) -> str:
     if not url:
@@ -14,4 +16,12 @@ def normalize_database_url(url: str) -> str:
         url = "postgresql+psycopg://" + url[len("postgresql://") :]
     if url.startswith("postgresql+psycopg2://"):
         url = "postgresql+psycopg://" + url[len("postgresql+psycopg2://") :]
+
+    # Supabase requires SSL
+    parsed = urlparse(url)
+    if "supabase.co" in (parsed.hostname or ""):
+        query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        query.setdefault("sslmode", "require")
+        url = urlunparse(parsed._replace(query=urlencode(query)))
+
     return url
