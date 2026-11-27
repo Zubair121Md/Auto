@@ -18,6 +18,7 @@ from app.services import job_service
 from app.services.employer_catalog import sync_employer_catalog
 from app.services.extraction import extract_job_fields
 from app.services.quality_control import apply_qc_to_job
+from app.services.posting_status import check_posting_active_http
 from app.services.profile_service import get_or_create_profile
 from app.utils.india_locations import location_is_india
 
@@ -75,12 +76,22 @@ async def crawl_employer_batch(
             records = india_records
             board_created = 0
             board_updated = 0
+            inactive_skipped = 0
             for raw in records[:20]:
                 raw["company_name"] = raw.get("company_name") or board.company_name
                 # Ensure absolute listing URL
                 url = str(raw.get("canonical_url") or "").strip()
                 if url and not url.startswith(("http://", "https://")):
-                    raw["canonical_url"] = f"https://{url.lstrip('/')}"
+                    url = f"https://{url.lstrip('/')}"
+                    raw["canonical_url"] = url
+                # Active check (HTTP). Local Playwright verify can deepen this later.
+                if url:
+                    alive = await check_posting_active_http(url)
+                    raw.setdefault("source_metadata", {})
+                    raw["source_metadata"]["active_check"] = alive
+                    if not alive.get("active"):
+                        inactive_skipped += 1
+                        continue
                 raw.setdefault("source_metadata", {})
                 raw["source_metadata"]["employer_board_id"] = str(board.id)
                 raw["source_metadata"]["ats_type"] = board.ats_type
@@ -88,7 +99,11 @@ async def crawl_employer_batch(
                 board_created += normalized_ingest["created"]
                 board_updated += normalized_ingest["updated"]
                 for job in normalized_ingest["jobs"]:
-                    _enrich_and_qc(db, job, board.id)
+                    _enrich_and_qc(db, job, board.id, active_check=raw["source_metadata"].get("active_check"))
+            if inactive_skipped:
+                per_board_note = f"skipped_inactive={inactive_skipped}"
+            else:
+                per_board_note = ""
 
             created += board_created
             updated += board_updated
@@ -96,15 +111,17 @@ async def crawl_employer_batch(
             board.jobs_found_last_run = board_created + board_updated
             board.last_status = "ok" if (board_created + board_updated) else "empty"
             board.last_error = ""
-            per_board.append(
-                {
-                    "company": board.company_name,
-                    "ats": board.ats_type,
-                    "created": board_created,
-                    "updated": board_updated,
-                    "status": board.last_status,
-                }
-            )
+            entry = {
+                "company": board.company_name,
+                "ats": board.ats_type,
+                "created": board_created,
+                "updated": board_updated,
+                "status": board.last_status,
+                "skipped_inactive": inactive_skipped,
+            }
+            if per_board_note:
+                entry["note"] = per_board_note
+            per_board.append(entry)
         except Exception as exc:  # noqa: BLE001
             board.last_crawled_at = datetime.now(timezone.utc)
             board.last_status = "error"
@@ -123,13 +140,29 @@ async def crawl_employer_batch(
             )
         db.commit()
 
+    # Queue Playwright verify tasks for the local worker (HTTP already filtered inactive).
+    verify_queued = 0
+    try:
+        from app.services import agent_service
+
+        verify_tasks = agent_service.create_verify_tasks(
+            db, limit=min(12, max(created + updated, 4))
+        )
+        verify_queued = len(verify_tasks)
+    except Exception:  # noqa: BLE001
+        verify_queued = 0
+
     return {
         "boards_crawled": len(boards),
         "created": created,
         "updated": updated,
         "errors": errors[:20],
         "per_board": per_board,
-        "message": f"Crawled {len(boards)} employer boards",
+        "verify_tasks_queued": verify_queued,
+        "message": (
+            f"Crawled {len(boards)} employer boards"
+            + (f"; queued {verify_queued} Playwright verify tasks" if verify_queued else "")
+        ),
     }
 
 
@@ -173,7 +206,12 @@ async def _fetch_board(
     return []
 
 
-def _enrich_and_qc(db: Session, job: Job, employer_board_id: UUID) -> None:
+def _enrich_and_qc(
+    db: Session,
+    job: Job,
+    employer_board_id: UUID,
+    active_check: dict | None = None,
+) -> None:
     extracted = extract_job_fields(
         {
             "job_title": job.job_title,
@@ -200,5 +238,5 @@ def _enrich_and_qc(db: Session, job: Job, employer_board_id: UUID) -> None:
         job.lpa_max = extracted["lpa_max"]
     if job.portal_status in {None, "", "discovered"}:
         job.portal_status = "qc_pending"
-    apply_qc_to_job(db, job)
+    apply_qc_to_job(db, job, active_check=active_check)
     db.add(job)

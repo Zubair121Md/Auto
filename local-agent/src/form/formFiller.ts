@@ -1,6 +1,8 @@
 import type { Page } from "playwright";
 import type { ApplyPacket } from "../api/backendClient.js";
 import { api } from "../api/backendClient.js";
+import { detectFields } from "./fieldDetector.js";
+import { mapFieldsToValues } from "./fieldMapper.js";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 
@@ -10,8 +12,8 @@ type FillReport = {
   manualAnswers: { question: string; answer: string }[];
 };
 
-function labelFor(el: { name?: string | null; id?: string | null; placeholder?: string | null }) {
-  return `${el.name || ""} ${el.id || ""} ${el.placeholder || ""}`.toLowerCase();
+function cssEscape(value: string): string {
+  return value.replace(/([ !"#$%&'()*+,./:;<=>?@[\\\]^`{|}~])/g, "\\$1");
 }
 
 async function fillIfEmpty(page: Page, selector: string, value: string): Promise<boolean> {
@@ -28,23 +30,42 @@ async function fillIfEmpty(page: Page, selector: string, value: string): Promise
   }
 }
 
-/** Fill common profile fields on supported ATS pages. */
+/** Fill common profile fields via detector/mapper (+ legacy selectors). */
 export async function fillKnownFields(page: Page, packet: ApplyPacket): Promise<string[]> {
-  const c = packet.candidate;
   const filled: string[] = [];
+  const fields = await detectFields(page);
+  const mapped = mapFieldsToValues(fields, packet);
+
+  for (const item of mapped) {
+    const f = item.field;
+    try {
+      let locator;
+      if (f.id) locator = page.locator(`#${cssEscape(f.id)}`);
+      else if (f.name) locator = page.locator(`[name="${f.name.replace(/"/g, '\\"')}"]`).first();
+      else locator = page.locator(`${f.tag}:visible`).nth(f.index);
+      const current = await locator.inputValue().catch(() => "");
+      if (current?.trim()) continue;
+      await locator.fill(item.value);
+      filled.push(item.key);
+    } catch {
+      /* try legacy below */
+    }
+  }
+
+  const c = packet.candidate;
   const attempts: [string, string][] = [
-    ('input[name*="name" i], input[autocomplete="name"], input[id*="name" i]', c.full_name),
-    ('input[type="email"], input[name*="email" i], input[autocomplete="email"]', c.email),
-    ('input[type="tel"], input[name*="phone" i], input[autocomplete="tel"]', c.phone || ""),
-    ('input[name*="city" i], input[name*="location" i]', c.city || ""),
-    ('input[name*="linkedin" i]', c.linkedin_url || ""),
-    ('input[name*="github" i]', c.github_url || ""),
+    ['input[name*="name" i], input[autocomplete="name"], input[id*="name" i]', c.full_name],
+    ['input[type="email"], input[name*="email" i], input[autocomplete="email"]', c.email],
+    ['input[type="tel"], input[name*="phone" i], input[autocomplete="tel"]', c.phone || ""],
+    ['input[name*="city" i], input[name*="location" i]', c.city || ""],
+    ['input[name*="linkedin" i]', c.linkedin_url || ""],
+    ['input[name*="github" i]', c.github_url || ""],
   ];
 
   for (const [sel, value] of attempts) {
     if (await fillIfEmpty(page, sel, value)) filled.push(sel);
   }
-  return filled;
+  return [...new Set(filled)];
 }
 
 async function askHuman(question: string, suggestion: string): Promise<string> {
@@ -81,13 +102,12 @@ export async function handleOpenQuestions(
     const id = (await area.getAttribute("id")) || "";
     const placeholder = (await area.getAttribute("placeholder")) || "";
     const aria = (await area.getAttribute("aria-label")) || "";
-    // Try associated label
     let labelText = aria || placeholder || name || id;
     try {
       const labelled = await area.evaluate((el) => {
-        const id = el.getAttribute("id");
-        if (id) {
-          const lab = document.querySelector(`label[for="${CSS.escape(id)}"]`);
+        const eid = el.getAttribute("id");
+        if (eid) {
+          const lab = document.querySelector(`label[for="${CSS.escape(eid)}"]`);
           if (lab?.textContent) return lab.textContent.trim();
         }
         const parentLabel = el.closest("label");
@@ -99,7 +119,7 @@ export async function handleOpenQuestions(
     }
 
     const question = (labelText || "Additional question").replace(/\s+/g, " ").trim();
-    const blob = labelFor({ name, id, placeholder });
+    const blob = `${name} ${id} ${placeholder}`.toLowerCase();
     if (blob.includes("cover") && packet.candidate.summary) {
       if (await fillIfEmpty(page, `textarea >> nth=${i}`, packet.candidate.summary)) {
         report.filled.push(question);
@@ -114,7 +134,7 @@ export async function handleOpenQuestions(
       suggestion = sug.answer || "";
       needsManual = sug.needs_manual || !suggestion;
       console.log(
-        `RAG for "${question.slice(0, 60)}…": confidence=${sug.confidence} manual=${needsManual}`
+        `AI/RAG for "${question.slice(0, 60)}…": confidence=${sug.confidence} manual=${needsManual}`
       );
     } catch (err) {
       console.warn("Suggest failed:", err);
@@ -135,7 +155,6 @@ export async function handleOpenQuestions(
         console.log("Saved answer to memory for future applications.");
       }
     } else {
-      // High-confidence: still show once in console
       console.log(`Auto-filling from memory/docs: ${question.slice(0, 50)}`);
     }
 

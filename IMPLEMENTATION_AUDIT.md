@@ -28,6 +28,7 @@ This is **not** “give ID + password and it applies everywhere.” It is **brow
 | Applications | Prepare → `USER_REVIEW` → Approve → mark submitted + PreferenceMemory | Live |
 | Profile / resumes | Candidate profile, role profiles, resume upload | Live |
 | Portal | QC + approve-to-publish | Live |
+| Local agent | Playwright worker + ATS adapters + verify | Live (run on Mac) |
 
 ### Reusable components
 
@@ -35,45 +36,47 @@ This is **not** “give ID + password and it applies everywhere.” It is **brow
 - `backend/app/models/application.py` — Application / ApplicationEvent / PreferenceMemory
 - `backend/app/models/candidate.py` — profile, skills, experience, role profiles, resumes
 - `backend/app/services/matching.py` + `extraction.py` — job fit + field hints
-- `frontend/src/pages/ApplicationsPage.tsx` — human approval UI (extend into full review)
-- Integrations for Greenhouse / Lever / Ashby URLs (adapters for *discovery*; apply adapters are new)
+- `frontend/src/pages/ApplicationsPage.tsx` — human approval + full review panel
+- `local-agent/` — worker, adapters, field detector/mapper, posting verify
 
-### Missing vs V2 spec
+### V2 pieces (status)
 
 | V2 piece | Gap |
 |---|---|
-| `local-agent/` Playwright worker | **Not started** |
-| ATS form adapters (fill) | Missing (we only have discovery APIs) |
-| Generic field detector / mapper | Missing |
-| AI answer generator | Missing (`ai_provider` still `none`) |
-| `agent_tasks` + worker register/heartbeat/next-task APIs | Missing |
-| Application review screen (all fields + answers) | Partial (notes + approve only) |
-| Browser status panel in dashboard | Missing |
-| Workday / SmartRecruiters apply adapters | Missing |
+| `local-agent/` Playwright worker | **Done** (`npm run worker` / `assist`) |
+| ATS form adapters (fill) | **Done** (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, generic) |
+| Generic field detector / mapper | **Done** (`fieldDetector` + `fieldMapper`) |
+| AI answer generator | **Done** (OpenAI when `ai_provider=openai` + key; else RAG) |
+| `agent_tasks` + worker register/heartbeat/next-task APIs | **Done** |
+| Application review screen (all fields + answers) | **Done** (`ApplicationReviewPanel`) |
+| Browser status panel in dashboard | **Done** (`BrowserAgentStatus`) |
+| Workday / SmartRecruiters apply adapters | **Done** (best-effort assist; no password vault) |
+| Crawl-time active posting check | **Done** (HTTP during crawl; Playwright via queued `verify_posting` + local worker) |
 
 ---
 
 ## Proposed file additions (incremental)
 
 ```text
-local-agent/                 # NEW — runs on your Mac only
+local-agent/                 # runs on your Mac only
   package.json
   src/main.ts
+  src/worker.ts
+  src/assist.ts
   src/browser/browserManager.ts
-  src/adapters/{greenhouse,lever,ashby,generic}.ts
+  src/adapters/{greenhouse,lever,ashby,workday,smartrecruiters,generic}.ts
   src/form/{fieldDetector,fieldMapper,formFiller}.ts
+  src/verify/verifyPosting.ts
   src/api/backendClient.ts
-  .env.example
-  README.md
 
 backend/app/
-  api/routes/agent.py        # worker register / tasks / heartbeat
-  models/agent_task.py
+  api/routes/agent.py
+  models/agent.py            # AnswerMemory, AgentTask, AgentWorker
   services/answer_generator.py
-  services/worker_manager.py
+  services/agent_service.py
+  services/posting_status.py
 
 frontend/src/
-  pages/AgentSettingsPage.tsx
   components/BrowserAgentStatus.tsx
   components/ApplicationReviewPanel.tsx
 ```
@@ -84,8 +87,8 @@ Do **not** replace existing job discovery, DB, or Applications tracker.
 
 ## Database migration plan
 
-1. Extend `applications.status` with V2 states (`BROWSER_OPENED`, `FORM_FILLING`, `AWAITING_APPROVAL`, `CAPTCHA_REQUIRED`, …) **or** map them onto existing statuses + `prepared_payload_json.agent_stage`.
-2. New tables: `agent_tasks`, `application_answers` (preferred over stuffing everything into JSON long-term).
+1. Application statuses map V2 stages onto existing statuses + `prepared_payload_json` / task `result_json`.
+2. Tables: `answer_memory`, `agent_tasks`, `agent_workers` (migrations 0006–0007).
 3. No storage of cookies, passwords, OTPs, or third-party session tokens.
 
 ---
@@ -94,10 +97,14 @@ Do **not** replace existing job discovery, DB, or Applications tracker.
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/v1/agent/workers/register` | Local worker gets short-lived token |
+| `POST /api/v1/agent/workers/register` | Local worker registers |
 | `POST /api/v1/agent/workers/heartbeat` | Connected / busy / idle |
-| `GET /api/v1/agent/tasks/next` | Poll next fill task |
-| `POST /api/v1/agent/tasks/{id}/status` | Progress + pause reasons |
+| `GET /api/v1/agent/workers/status` | Dashboard browser panel |
+| `POST /api/v1/agent/tasks/next` | Poll next fill/verify task |
+| `POST /api/v1/agent/tasks/verify-batch` | Queue Playwright posting checks |
+| `POST /api/v1/agent/tasks/{id}/verify-result` | Apply active/expired result |
+| `GET /api/v1/agent/review/{application_id}` | Full field + answer review |
+| `POST /api/v1/agent/answers/suggest` | AI/RAG answer |
 | Existing `/api/v1/applications/*` | Keep prepare / approve / mark-submitted |
 
 Worker talks to Render over HTTPS; browser stays local.
@@ -110,21 +117,9 @@ Worker talks to Render over HTTPS; browser stays local.
 |---|---|
 | Site forbids automation | Adapter allowlist; pause on bot walls; no stealth plugins |
 | Render can’t run headed browser | Worker is **local only** |
-| False auto-submit | Final click only after dashboard **Approve and submit** |
-| Credential temptation | No UI for job-site passwords (V2 §16/E) |
+| False auto-submit | Final click only after you approve in the browser |
+| Credential temptation | No UI for job-site passwords |
 | LinkedIn / Naukri | Still unsupported for scrape/login automation |
-
----
-
-## Recommended phases (adapted)
-
-| Phase | Work | Depends on |
-|---|---|---|
-| **A (this deliverable)** | Audit + local worker opens persistent Chromium | — |
-| **B** | Agent task APIs + worker poll + “Assist apply” button | A |
-| **C** | Greenhouse/Lever form fill on mock pages + pause on login | B |
-| **D** | Application review UI + AI answers (when AI key set) | C |
-| **E** | India ATS focus + history / diagnostics | D |
 
 ---
 
@@ -138,8 +133,13 @@ Worker talks to Render over HTTPS; browser stays local.
 
 ---
 
-## First technical milestone
+## How to run the local piece
 
-1. This audit (done).
-2. `local-agent` that launches a visible Chromium with a persistent profile.
-3. Next: wire “Assist apply” on an Application in `READY_TO_APPLY` to open that job’s real URL in the local browser.
+```bash
+cd local-agent
+npm install && npm run install:browsers
+# BACKEND_API_URL=https://your-render-api.onrender.com
+npm run worker
+```
+
+Employer crawl skips HTTP-inactive listings and queues Playwright verify tasks for the worker.

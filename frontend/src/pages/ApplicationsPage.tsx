@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { useState } from 'react'
+import { ApplicationReviewPanel } from '../components/ApplicationReviewPanel'
 import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
   approveApplication,
@@ -234,6 +235,8 @@ function AppCard({
           }}
         />
       </label>
+
+      <ApplicationReviewPanel applicationId={app.id} />
 
       <div className="mt-4 flex flex-wrap gap-2">
         {app.status === 'USER_REVIEW' && (

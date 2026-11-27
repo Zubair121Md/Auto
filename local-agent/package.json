@@ -8,12 +8,14 @@
     "start": "tsx src/main.ts",
     "open": "tsx src/main.ts",
     "assist": "tsx src/assist.ts",
+    "worker": "tsx src/worker.ts",
     "install:browsers": "playwright install chromium"
   },
   "dependencies": {
     "playwright": "^1.50.1"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   }

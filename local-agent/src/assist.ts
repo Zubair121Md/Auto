@@ -1,22 +1,22 @@
 /**
  * Assist apply for one application:
- * 1) Load packet (profile + resume text already indexed server-side + saved Q&A)
- * 2) Open real listing in persistent browser
- * 3) Fill known fields
- * 4) For extra questions: RAG suggest → if unsure, ask you → save answer
- * 5) Pause — you review & submit (agent never auto-submits)
+ * 1) Load packet / create task
+ * 2) Detect ATS → open apply form
+ * 3) Field detector/mapper fill + RAG questions
+ * 4) Pause — you review & submit (never auto-submit)
  */
 import { api } from "./api/backendClient.js";
+import { getAdapter } from "./adapters/index.js";
 import { launchBrowser, openUrl } from "./browser/browserManager.js";
-import { fillKnownFields, handleOpenQuestions } from "./form/formFiller.js";
+import { handleOpenQuestions } from "./form/formFiller.js";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 
 async function main() {
-  const applicationId = process.argv.find((a) =>
-    /^[0-9a-f-]{36}$/i.test(a)
-  );
+  const applicationId = process.argv.find((a) => /^[0-9a-f-]{36}$/i.test(a));
   const workerId = process.env.WORKER_ID || "local-mac";
+
+  await api.registerWorker(workerId, process.platform).catch(() => undefined);
 
   let packet;
   let taskId: string | undefined;
@@ -34,6 +34,10 @@ async function main() {
       console.log("No queued assist tasks. From the app: Prepare → Assist apply, then re-run.");
       process.exit(0);
     }
+    if (task.task_type === "verify_posting") {
+      console.log("Next task is verify_posting — run: npm run worker");
+      process.exit(0);
+    }
     taskId = task.id;
     packet = task.payload_json;
     await api.updateTask(taskId, { status: "running" });
@@ -45,18 +49,30 @@ async function main() {
     if (taskId) await api.updateTask(taskId, { status: "failed", error: "missing url" });
     process.exit(1);
   }
+  const listingUrl: string = url;
 
+  const adapter = getAdapter(listingUrl);
   console.log(`\nJob: ${packet.job?.title} @ ${packet.job?.company}`);
-  console.log(`URL: ${url}`);
+  console.log(`URL: ${listingUrl}`);
+  console.log(`ATS: ${adapter.kind}`);
   console.log("Opening browser (you handle login / CAPTCHA / MFA)…\n");
+
+  await api.heartbeat(workerId, "busy", {
+    task_id: taskId || null,
+    ats: adapter.kind,
+  });
 
   const { context, page, profilePath } = await launchBrowser();
   console.log(`Profile: ${profilePath}`);
 
   try {
-    await openUrl(page, url);
-    const filled = await fillKnownFields(page, packet);
-    console.log("Filled fields:", filled.length ? filled : "(none matched yet — page may need Apply click)");
+    await openUrl(page, listingUrl);
+    if (adapter.openApplyForm) {
+      await adapter.openApplyForm(page);
+    }
+    const filled = await adapter.fill(page, packet as never);
+    console.log("Filled fields:", filled.filled.length ? filled.filled : "(none yet)");
+    if (filled.notes.length) console.log("Notes:", filled.notes);
 
     const rl = readline.createInterface({ input, output });
     await rl.question(
@@ -64,15 +80,17 @@ async function main() {
     );
     rl.close();
 
-    const report = await handleOpenQuestions(page, packet);
+    const report = await handleOpenQuestions(page, packet as never);
     console.log("\nFill report:", JSON.stringify(report, null, 2));
 
     if (taskId) {
       await api.updateTask(taskId, {
         status: "awaiting_approval",
         result: {
-          filled: report.filled,
+          ats: adapter.kind,
+          filled: [...filled.filled, ...report.filled],
           manualAnswers: report.manualAnswers,
+          notes: filled.notes,
           message: "Paused for your review — submit only if you approve in the browser.",
         },
       });
@@ -99,6 +117,7 @@ async function main() {
     } catch {
       /* closed */
     }
+    await api.heartbeat(workerId, "online", {}).catch(() => undefined);
   }
 }
 

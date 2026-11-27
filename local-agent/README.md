@@ -12,29 +12,43 @@ cp .env.example .env
 # set BACKEND_API_URL=http://127.0.0.1:8000  (or your Render URL)
 ```
 
+## Worker (recommended)
+
+Registers + heartbeats, then claims `assist_apply` and `verify_posting` tasks:
+
+```bash
+npm run worker
+```
+
+After an employer crawl, the API queues Playwright **verify_posting** tasks so this worker opens each listing and marks expired jobs inactive.
+
 ## Open a career page
 
 ```bash
 npm run open -- "https://stripe.com/jobs/search?gh_jid=8401662"
 ```
 
-## Assist apply (RAG + answer memory)
+## Assist apply (ATS adapters + RAG)
 
 1. Web app: Jobs → **Prepare application**
-2. Applications → **Assist apply** (queues a task) — copy application id if needed
+2. Applications → **Assist apply** (queues a task)
 3. Locally:
 
 ```bash
 npm run assist -- <application-uuid>
 # or claim next queued task:
 npm run assist
+# or leave the worker running
 ```
+
+Adapters: Greenhouse, Lever, Ashby, Workday, SmartRecruiters, plus a generic field detector/mapper.
 
 Flow:
 
 - Opens the real listing in Chromium
-- Fills name / email / phone / city when found
-- Extra questions → RAG over profile + resumes + saved answers
+- Detects ATS → clicks Apply when possible
+- Fills mapped profile fields
+- Extra questions → AI/RAG over profile + resumes + saved answers
 - If unsure → asks you in the terminal → **saves the answer for later apps**
 - **Never auto-submits** — you review and click submit
 

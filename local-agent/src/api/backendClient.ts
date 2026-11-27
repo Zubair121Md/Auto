@@ -52,8 +52,14 @@ export type SuggestResult = {
 export type AgentTask = {
   id: string;
   application_id: string;
+  task_type?: string;
   status: string;
-  payload_json: ApplyPacket;
+  payload_json: ApplyPacket & {
+    job_id?: string;
+    canonical_url?: string;
+    job_title?: string;
+    company_name?: string;
+  };
 };
 
 export const api = {
@@ -92,4 +98,29 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
+  verifyResult: (
+    taskId: string,
+    body: {
+      active: boolean;
+      reason?: string;
+      status_code?: number | null;
+      title?: string | null;
+      final_url?: string | null;
+    }
+  ) =>
+    json<AgentTask>(`/api/v1/agent/tasks/${taskId}/verify-result`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  registerWorker: (workerId: string, platform = "macos") =>
+    json("/api/v1/agent/workers/register", {
+      method: "POST",
+      body: JSON.stringify({ worker_id: workerId, platform }),
+    }),
+  heartbeat: (workerId: string, status = "online", meta: Record<string, unknown> = {}) =>
+    json("/api/v1/agent/workers/heartbeat", {
+      method: "POST",
+      body: JSON.stringify({ worker_id: workerId, status, meta }),
+    }),
+  workersStatus: () => json("/api/v1/agent/workers/status"),
 };

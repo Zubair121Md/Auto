@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
+import { BrowserAgentStatus } from '../components/BrowserAgentStatus'
 import { discoverJobs, fetchApplications, fetchHealth, fetchJobStats, fetchSettings } from '../lib/api'
 
 export function DashboardPage() {
@@ -88,6 +89,7 @@ export function DashboardPage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
+        <BrowserAgentStatus />
         <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
           <h2 className="font-semibold">Live system</h2>
           {health.isError && (
@@ -119,10 +121,10 @@ export function DashboardPage() {
         <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
           <h2 className="font-semibold">Your flow</h2>
           <ul className="mt-3 space-y-2 text-sm text-[var(--ink-muted)]">
-            <li>✓ Discover from Remotive, Arbeitnow, Greenhouse, Lever, Adzuna</li>
+            <li>✓ Discover + HTTP active check; Playwright verify via local worker</li>
             <li>✓ Match roles (analyst ≈ Analyst) + LPA targets</li>
-            <li>✓ Applications tracker with USER_REVIEW → approve → mark submitted</li>
-            <li>✓ Learn from your edits for later applications</li>
+            <li>✓ Assist apply with ATS adapters + answer memory</li>
+            <li>✓ Approve before submit — no job-site passwords in the cloud</li>
           </ul>
           <div className="mt-4 flex flex-wrap gap-2">
             <Link to="/jobs" className="btn-secondary">

@@ -8,7 +8,7 @@ from app.models.candidate import (
     RoleProfile,
     Skill,
 )
-from app.models.agent import AgentTask, AnswerMemory
+from app.models.agent import AgentTask, AgentWorker, AnswerMemory
 from app.models.application import Application, ApplicationEvent, PreferenceMemory
 from app.models.employer import EmployerBoard
 from app.models.job import Job, JobMatch, SourceIntegration
@@ -31,4 +31,5 @@ __all__ = [
     "EmployerBoard",
     "AnswerMemory",
     "AgentTask",
+    "AgentWorker",
 ]

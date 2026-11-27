@@ -80,8 +80,20 @@ def find_duplicate_ids(db: Session, job: Job) -> list[str]:
     return [str(r.id) for r in rows]
 
 
-def apply_qc_to_job(db: Session, job: Job, *, check_duplicates: bool = True) -> Job:
+def apply_qc_to_job(
+    db: Session,
+    job: Job,
+    *,
+    check_duplicates: bool = True,
+    active_check: dict | None = None,
+) -> Job:
     report = validate_job_record(job)
+    if active_check is not None:
+        report["active_check"] = active_check
+        if active_check.get("active") is False:
+            report["issues"] = list(report.get("issues") or []) + ["inactive_posting"]
+            report["portal_status"] = "expired"
+            report["passed"] = False
     if check_duplicates:
         dups = find_duplicate_ids(db, job)
         if dups:

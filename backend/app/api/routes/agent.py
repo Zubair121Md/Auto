@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -14,20 +15,40 @@ from app.schemas.agent import (
     SuggestAnswerResponse,
     UpdateTaskRequest,
 )
-from app.services import agent_service, rag_memory
+from app.services import agent_service, answer_generator, rag_memory
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
 
 
+class WorkerRegisterRequest(BaseModel):
+    worker_id: str = "local-mac"
+    platform: str = "macos"
+    meta: dict = Field(default_factory=dict)
+
+
+class WorkerHeartbeatRequest(BaseModel):
+    worker_id: str = "local-mac"
+    status: str = "online"
+    meta: dict = Field(default_factory=dict)
+
+
+class VerifyResultRequest(BaseModel):
+    active: bool
+    reason: str = ""
+    status_code: int | None = None
+    title: str | None = None
+    final_url: str | None = None
+
+
 @router.post("/answers/suggest", response_model=SuggestAnswerResponse)
-def suggest_answer(payload: SuggestAnswerRequest, db: Session = Depends(get_db)):
-    result = rag_memory.suggest_answer(db, payload.question)
+async def suggest_answer(payload: SuggestAnswerRequest, db: Session = Depends(get_db)):
+    result = await answer_generator.generate_answer(db, payload.question)
     return SuggestAnswerResponse(
-        answer=result.answer,
-        confidence=result.confidence,
-        needs_manual=result.needs_manual,
-        sources=result.sources,
-        matched_memory_id=result.matched_memory_id,
+        answer=result.get("answer") or "",
+        confidence=float(result.get("confidence") or 0),
+        needs_manual=bool(result.get("needs_manual")),
+        sources=result.get("sources") or [],
+        matched_memory_id=result.get("matched_memory_id"),
     )
 
 
@@ -58,9 +79,43 @@ def apply_packet(application_id: UUID, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/review/{application_id}")
+def application_review(application_id: UUID, db: Session = Depends(get_db)):
+    """Full review payload: packet + suggested field map + saved answers."""
+    try:
+        packet = rag_memory.build_apply_packet(db, application_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    candidate = packet.get("candidate") or {}
+    field_preview = [
+        {"label": "Full name", "value": candidate.get("full_name"), "source": "profile"},
+        {"label": "Email", "value": candidate.get("email"), "source": "profile"},
+        {"label": "Phone", "value": candidate.get("phone"), "source": "profile"},
+        {"label": "City", "value": candidate.get("city"), "source": "profile"},
+        {"label": "LinkedIn", "value": candidate.get("linkedin_url"), "source": "profile"},
+        {"label": "Summary", "value": candidate.get("summary"), "source": "profile"},
+        {
+            "label": "Resume",
+            "value": (packet.get("resume") or {}).get("label"),
+            "source": "resume",
+        },
+    ]
+    return {
+        "packet": packet,
+        "field_preview": field_preview,
+        "saved_answers": packet.get("saved_answers") or [],
+        "policy": packet.get("policy"),
+    }
+
+
 @router.post("/tasks", response_model=AgentTaskOut)
 def create_task(payload: CreateAssistTaskRequest, db: Session = Depends(get_db)):
     return agent_service.create_assist_task(db, payload.application_id)
+
+
+@router.post("/tasks/verify-batch", response_model=list[AgentTaskOut])
+def verify_batch(limit: int = 8, db: Session = Depends(get_db)):
+    return agent_service.create_verify_tasks(db, limit=limit)
 
 
 @router.get("/tasks", response_model=list[AgentTaskOut])
@@ -84,3 +139,39 @@ def patch_task(
         result=payload.result,
         error=payload.error,
     )
+
+
+@router.post("/tasks/{task_id}/verify-result", response_model=AgentTaskOut)
+def verify_result(
+    task_id: UUID, payload: VerifyResultRequest, db: Session = Depends(get_db)
+):
+    return agent_service.apply_verify_result(db, task_id, payload.model_dump())
+
+
+@router.post("/workers/register")
+def register_worker(payload: WorkerRegisterRequest, db: Session = Depends(get_db)):
+    row = agent_service.register_worker(
+        db, payload.worker_id, platform=payload.platform, meta=payload.meta
+    )
+    return {
+        "worker_id": row.worker_id,
+        "status": row.status,
+        "last_seen_at": row.last_seen_at.isoformat(),
+    }
+
+
+@router.post("/workers/heartbeat")
+def heartbeat(payload: WorkerHeartbeatRequest, db: Session = Depends(get_db)):
+    row = agent_service.heartbeat_worker(
+        db, payload.worker_id, status=payload.status, meta=payload.meta
+    )
+    return {
+        "worker_id": row.worker_id,
+        "status": row.status,
+        "last_seen_at": row.last_seen_at.isoformat(),
+    }
+
+
+@router.get("/workers/status")
+def workers_status(db: Session = Depends(get_db)):
+    return agent_service.worker_status_summary(db)

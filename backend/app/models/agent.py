@@ -45,6 +45,28 @@ class AnswerMemory(Base):
     )
 
 
+class AgentWorker(Base):
+    """Registered local Playwright workers (heartbeat)."""
+
+    __tablename__ = "agent_workers"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    worker_id: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="online"
+    )  # online | busy | offline
+    platform: Mapped[str] = mapped_column(String(40), nullable=False, default="macos")
+    meta_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class AgentTask(Base):
     """Local Playwright worker task queue."""
 

@@ -476,3 +476,46 @@ export async function suggestAnswer(question: string): Promise<{
     }),
   )
 }
+
+export type WorkerStatusSummary = {
+  workers: {
+    worker_id: string
+    status: string
+    platform: string
+    last_seen_at: string | null
+    meta: Record<string, unknown>
+    fresh: boolean
+  }[]
+  any_online: boolean
+  queued_tasks: number
+  active_tasks: number
+}
+
+export async function fetchWorkerStatus(): Promise<WorkerStatusSummary> {
+  return json(await apiFetch('/api/v1/agent/workers/status'))
+}
+
+export async function queueVerifyBatch(limit = 8): Promise<AgentTask[]> {
+  return json(
+    await apiFetch(`/api/v1/agent/tasks/verify-batch?limit=${limit}`, { method: 'POST' }),
+  )
+}
+
+export type ApplicationReview = {
+  packet: {
+    application_id: string
+    status: string
+    job: Record<string, unknown>
+    candidate: Record<string, unknown>
+    resume?: Record<string, unknown>
+    saved_answers: { question: string; answer: string }[]
+    policy?: Record<string, unknown>
+  }
+  field_preview: { label: string; value: unknown; source: string }[]
+  saved_answers: { question: string; answer: string }[]
+  policy?: Record<string, unknown>
+}
+
+export async function fetchApplicationReview(applicationId: string): Promise<ApplicationReview> {
+  return json(await apiFetch(`/api/v1/agent/review/${applicationId}`))
+}
