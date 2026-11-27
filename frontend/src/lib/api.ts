@@ -229,3 +229,72 @@ export async function updateScheduler(
     }),
   )
 }
+
+export type ApplicationEvent = {
+  id: string
+  event_type: string
+  event_date: string
+  description: string
+  metadata_json: Record<string, unknown>
+}
+
+export type Application = {
+  id: string
+  job_id: string
+  status: string
+  applied_at: string | null
+  resume_id: string | null
+  notes: string
+  next_follow_up_at: string | null
+  prepared_payload_json: Record<string, unknown>
+  user_edits_json: Record<string, unknown>
+  external_confirmation_id: string | null
+  events: ApplicationEvent[]
+  created_at: string
+  updated_at: string
+}
+
+export async function fetchApplications(): Promise<Application[]> {
+  return json(await fetch(apiUrl('/api/v1/applications')))
+}
+
+export async function prepareApplication(
+  jobId: string,
+  notes = '',
+): Promise<Application> {
+  return json(
+    await fetch(apiUrl('/api/v1/applications/prepare'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: jobId, notes }),
+    }),
+  )
+}
+
+export async function approveApplication(id: string): Promise<Application> {
+  return json(await fetch(apiUrl(`/api/v1/applications/${id}/approve`), { method: 'POST' }))
+}
+
+export async function markApplicationSubmitted(id: string): Promise<Application> {
+  return json(
+    await fetch(apiUrl(`/api/v1/applications/${id}/mark-submitted`), { method: 'POST' }),
+  )
+}
+
+export async function updateApplication(
+  id: string,
+  payload: {
+    status?: string
+    notes?: string
+    user_edits?: Record<string, unknown>
+    external_confirmation_id?: string
+  },
+): Promise<Application> {
+  return json(
+    await fetch(apiUrl(`/api/v1/applications/${id}`), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  )
+}

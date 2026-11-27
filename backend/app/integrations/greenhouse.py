@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
 
 import httpx
@@ -58,12 +59,15 @@ class GreenhouseAdapter(JobSourceAdapter):
                     if item.get("location") and isinstance(item["location"], dict):
                         loc = item["location"].get("name") or ""
                     desc = item.get("content") or ""
-                    blob = f"{title} {desc}".lower()
-                    if query and query not in blob and not all(
-                        part in blob for part in query.replace("|", " ").split() if len(part) > 2
-                    ):
-                        # soft filter: keep if any query token matches
-                        tokens = [t for t in query.replace("|", " ").split() if len(t) > 2]
+                    # Strip HTML for matching; keep raw for normalize to clean
+                    plain = re.sub(r"<[^>]+>", " ", desc).lower()
+                    blob = f"{title} {plain}".lower()
+                    if query:
+                        tokens = [
+                            t
+                            for t in re.split(r"\s+|\|", query.replace(" OR ", " ").replace(" or ", " "))
+                            if len(t) > 2
+                        ]
                         if tokens and not any(t in blob for t in tokens):
                             continue
                     jobs.append(

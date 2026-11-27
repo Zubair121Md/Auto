@@ -79,13 +79,23 @@ def infer_employment_type(text: str) -> str:
     return "unknown"
 
 
+def strip_html(text: str) -> str:
+    cleaned = re.sub(r"<[^>]+>", " ", text or "")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def normalize_job(raw: dict[str, Any]) -> dict[str, Any]:
     title = (raw.get("job_title") or "").strip()
     company = (raw.get("company_name") or "").strip()
     location = (raw.get("location") or "").strip()
-    description = (raw.get("description_text") or "").strip()
+    description = strip_html(raw.get("description_text") or "")
     url = canonicalize_url(raw.get("canonical_url") or "")
-    lpa = extract_lpa_from_text(f"{title}\n{description}\n{raw.get('salary_text') or ''}")
+    try:
+        lpa = extract_lpa_from_text(
+            f"{title}\n{description}\n{raw.get('salary_text') or ''}"
+        )
+    except Exception:  # noqa: BLE001
+        lpa = None
 
     salary_min = raw.get("salary_min")
     salary_max = raw.get("salary_max")

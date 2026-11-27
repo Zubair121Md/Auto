@@ -8,6 +8,7 @@ from app.models.candidate import (
     RoleProfile,
     Skill,
 )
+from app.models.application import Application, ApplicationEvent, PreferenceMemory
 from app.models.job import Job, JobMatch, SourceIntegration
 from app.models.schema_meta import SchemaMeta
 
@@ -22,4 +23,7 @@ __all__ = [
     "Job",
     "JobMatch",
     "SourceIntegration",
+    "Application",
+    "ApplicationEvent",
+    "PreferenceMemory",
 ]

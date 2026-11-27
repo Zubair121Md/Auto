@@ -5,6 +5,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.integrations.adzuna import AdzunaAdapter
@@ -20,6 +21,23 @@ from app.services.matching import pick_best_role
 from app.services.profile_service import get_or_create_profile
 from app.utils.normalize import normalize_job
 
+INDIA_LOCATION_TOKENS = (
+    "india",
+    "bengaluru",
+    "bangalore",
+    "hyderabad",
+    "chennai",
+    "mumbai",
+    "pune",
+    "delhi",
+    "gurgaon",
+    "gurugram",
+    "noida",
+    "kolkata",
+    "ahmedabad",
+    "remote",
+)
+
 ADAPTERS = {
     "remotive": RemotiveAdapter,
     "arbeitnow": ArbeitnowAdapter,
@@ -30,17 +48,32 @@ ADAPTERS = {
 
 
 def ensure_sources(db: Session) -> list[SourceIntegration]:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    adzuna_ready = bool(settings.adzuna_app_id and settings.adzuna_app_key)
     existing = {s.source_name: s for s in db.query(SourceIntegration).all()}
     changed = False
     for item in SOURCE_CATALOG:
+        status = item["status"]
+        reason = item["reason"]
+        if item["source_name"] == "adzuna":
+            if adzuna_ready:
+                status = "Available"
+                reason = "Official Adzuna API configured (India country=in)."
+            else:
+                status = "Requires configuration"
+                reason = (
+                    "Set ADZUNA_APP_ID + ADZUNA_APP_KEY on the API host to enable India search."
+                )
         row = existing.get(item["source_name"])
         if row:
             row.display_name = item["display_name"]
             row.access_method = item["access_method"]
-            row.status = item["status"]
+            row.status = status
             row.enabled = item["enabled"]
             row.base_url = item.get("base_url")
-            row.reason = item["reason"]
+            row.reason = reason
             row.configuration_json = item.get("configuration_json") or {}
             changed = True
             continue
@@ -49,12 +82,12 @@ def ensure_sources(db: Session) -> list[SourceIntegration]:
                 source_name=item["source_name"],
                 display_name=item["display_name"],
                 access_method=item["access_method"],
-                status=item["status"],
+                status=status,
                 permission_review_status="reviewed",
                 permission_reviewed_at=reviewed_at(),
                 enabled=item["enabled"],
                 base_url=item.get("base_url"),
-                reason=item["reason"],
+                reason=reason,
                 configuration_json=item.get("configuration_json") or {},
             )
         )
@@ -208,6 +241,9 @@ async def discover_all(db: Session, payload: dict[str, Any] | None = None) -> di
     payload = dict(payload or {})
     payload.setdefault("query", settings.scheduler_default_query)
     payload.setdefault("limit", settings.scheduler_search_limit)
+    # India-first for Adzuna and location-aware adapters
+    payload.setdefault("country", settings.adzuna_country or "in")
+    payload.setdefault("preferred_market", settings.preferred_market)
 
     sources = [
         s.strip()
@@ -298,7 +334,13 @@ def list_jobs(
             | (Job.description_text.ilike(like))
         )
     if location:
-        query = query.filter(Job.location.ilike(f"%{location}%"))
+        loc = location.strip().lower()
+        if loc in {"india", "in", "india/remote"}:
+            query = query.filter(
+                or_(*[Job.location.ilike(f"%{token}%") for token in INDIA_LOCATION_TOKENS])
+            )
+        else:
+            query = query.filter(Job.location.ilike(f"%{location}%"))
     if source:
         query = query.filter(Job.source_name == source)
     if role_slug:

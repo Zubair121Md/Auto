@@ -120,15 +120,19 @@ export function SettingsPage() {
         <p className="font-semibold text-[var(--ink)]">Quick source guide</p>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>
-            <strong>Remotive</strong> — automated search via official public API (mostly Remote).
+            <strong>Always on</strong> — Remotive, Arbeitnow, Greenhouse, Lever (official APIs).
           </li>
           <li>
-            <strong>Naukri / LinkedIn / Indeed / Cisco</strong> — paste job URL + JD in Manual
-            import.
+            <strong>Adzuna (India)</strong> — set ADZUNA_APP_ID + ADZUNA_APP_KEY on Render; country
+            defaults to <code>in</code>.
           </li>
           <li>
-            <strong>Locations</strong> — India / Remote / US / Canada / UAE on each role track in
-            Profile.
+            <strong>LinkedIn / Naukri</strong> — unavailable for continuous scrape (even with
+            Playwright). Paste a listing via Manual import if you want that role tracked.
+          </li>
+          <li>
+            <strong>Locations</strong> — Jobs defaults to India (+ major cities / remote). Tune role
+            tracks in Profile.
           </li>
         </ul>
       </div>

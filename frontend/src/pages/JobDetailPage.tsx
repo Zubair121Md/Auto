@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams } from 'react-router-dom'
-import { fetchJob, updateJobState } from '../lib/api'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { prepareApplication, fetchJob, updateJobState } from '../lib/api'
 
 export function JobDetailPage() {
   const { jobId } = useParams()
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const jobQuery = useQuery({
     queryKey: ['job', jobId],
@@ -17,6 +18,14 @@ export function JobDetailPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['job', jobId] })
       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    },
+  })
+
+  const prepareMutation = useMutation({
+    mutationFn: () => prepareApplication(jobId!),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['applications'] })
+      navigate('/applications')
     },
   })
 
@@ -61,6 +70,14 @@ export function JobDetailPage() {
       </div>
 
       <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={prepareMutation.isPending}
+          onClick={() => prepareMutation.mutate()}
+        >
+          {prepareMutation.isPending ? 'Preparing…' : 'Prepare application'}
+        </button>
         <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('interested')}>
           Mark interested
         </button>
@@ -74,11 +91,14 @@ export function JobDetailPage() {
           Re-run role match
         </button>
         {job.canonical_url && job.canonical_url !== 'about:blank' && (
-          <a href={job.canonical_url} target="_blank" rel="noreferrer" className="btn-primary">
+          <a href={job.canonical_url} target="_blank" rel="noreferrer" className="btn-secondary">
             Open original listing
           </a>
         )}
       </div>
+      {prepareMutation.isError && (
+        <p className="text-sm text-[var(--warn)]">{(prepareMutation.error as Error).message}</p>
+      )}
 
       <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
         <h2 className="font-semibold">Job description</h2>

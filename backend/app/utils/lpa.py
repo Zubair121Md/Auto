@@ -34,7 +34,7 @@ LPA_PATTERNS = [
     ),
     # ₹12,00,000 / Rs. 1200000 → convert to LPA
     re.compile(
-        r"(?:₹|Rs\.?|INR)\s*(?P<inr>[\d,]+)",
+        r"(?:₹|Rs\.?|INR)\s*(?P<inr>\d[\d,]*)",
         re.IGNORECASE,
     ),
 ]
@@ -73,7 +73,13 @@ def extract_lpa_from_text(text: str) -> Optional[LpaRange]:
         raw = match.group(0).strip()
 
         if "inr" in groups and groups["inr"]:
-            digits = float(groups["inr"].replace(",", ""))
+            cleaned = re.sub(r"[^\d]", "", groups["inr"])
+            if not cleaned:
+                continue
+            try:
+                digits = float(cleaned)
+            except ValueError:
+                continue
             # Ignore tiny matches that are unlikely to be annual CTC
             if digits < 100_000:
                 continue

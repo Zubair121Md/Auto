@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from app.models.candidate import RoleProfile
 from app.utils.lpa import compare_lpa_to_target
 from app.utils.normalize import location_matches
+
+# Case-insensitive term families (analyst == Analyst == business analyst, etc.)
+TERM_SYNONYMS: dict[str, list[str]] = {
+    "analyst": ["analyst", "analytics", "analysis", "business analyst", "data analyst", "ba"],
+    "business analyst": ["business analyst", "ba", "business analysis", "systems analyst"],
+    "data analyst": ["data analyst", "analytics", "bi analyst", "reporting analyst"],
+    "python": ["python", "python3", "django", "fastapi", "flask"],
+    "developer": ["developer", "software engineer", "sde", "programmer", "engineer"],
+    "software": ["software", "software engineer", "sde", "developer"],
+}
 
 
 @dataclass
@@ -22,14 +33,30 @@ class RoleMatchResult:
 
 
 def _text_blob(job: dict[str, Any]) -> str:
-    return " ".join(
+    raw = " ".join(
         [
             str(job.get("job_title") or ""),
             str(job.get("description_text") or ""),
             str(job.get("company_name") or ""),
             str(job.get("location") or ""),
         ]
-    ).lower()
+    )
+    # Strip simple HTML then lowercase for case-insensitive matching
+    cleaned = re.sub(r"<[^>]+>", " ", raw)
+    return re.sub(r"\s+", " ", cleaned).lower()
+
+
+def _term_matches(term: str, blob: str) -> bool:
+    t = term.strip().lower()
+    if not t:
+        return False
+    if t in blob:
+        return True
+    for syn in TERM_SYNONYMS.get(t, []):
+        if syn in blob:
+            return True
+    # whole-word fallback for short tokens like "ba"
+    return bool(re.search(rf"\b{re.escape(t)}\b", blob))
 
 
 def score_role_against_job(role: RoleProfile, job: dict[str, Any]) -> RoleMatchResult:
@@ -38,10 +65,10 @@ def score_role_against_job(role: RoleProfile, job: dict[str, Any]) -> RoleMatchR
     gaps: list[str] = []
     breakdown: dict[str, Any] = {}
 
-    # Keyword hit
+    # Keyword hit (case-insensitive + synonyms)
     keyword_hits = 0
     for kw in role.must_have_keywords_json or []:
-        if str(kw).lower() in blob:
+        if _term_matches(str(kw), blob):
             keyword_hits += 1
             strengths.append(f"Keyword: {kw}")
     keyword_score = (
@@ -53,15 +80,15 @@ def score_role_against_job(role: RoleProfile, job: dict[str, Any]) -> RoleMatchR
 
     # Required skills
     req = [str(s) for s in (role.required_skills_json or [])]
-    req_hits = [s for s in req if s.lower() in blob]
-    req_miss = [s for s in req if s.lower() not in blob]
+    req_hits = [s for s in req if _term_matches(s, blob)]
+    req_miss = [s for s in req if not _term_matches(s, blob)]
     strengths.extend([f"Skill: {s}" for s in req_hits])
     gaps.extend([f"Missing mentioned skill: {s}" for s in req_miss])
     skill_score = (len(req_hits) / max(len(req), 1)) * 100 if req else 50.0
     breakdown["required_skills"] = round(skill_score, 1)
 
     pref = [str(s) for s in (role.preferred_skills_json or [])]
-    pref_hits = [s for s in pref if s.lower() in blob]
+    pref_hits = [s for s in pref if _term_matches(s, blob)]
     if pref_hits:
         strengths.extend([f"Preferred: {s}" for s in pref_hits])
     pref_score = (len(pref_hits) / max(len(pref), 1)) * 100 if pref else 50.0
@@ -79,9 +106,19 @@ def score_role_against_job(role: RoleProfile, job: dict[str, Any]) -> RoleMatchR
         location_score = 50.0
     breakdown["location"] = location_score
 
+    # India-first market boost when role prefers India / Remote
+    prefs = [str(p).lower() for p in (role.locations_json or [])]
+    if any(p in {"india", "remote"} for p in prefs):
+        india_hit = location_matches(str(job.get("location") or ""), ["India", "Remote"])
+        if india_hit:
+            strengths.append("India / remote market fit")
+            breakdown["market"] = 100.0
+        else:
+            breakdown["market"] = 40.0
+
     # Exclude keywords
     for bad in role.exclude_keywords_json or []:
-        if str(bad).lower() in blob:
+        if _term_matches(str(bad), blob):
             gaps.append(f"Excluded keyword present: {bad}")
             breakdown["excluded"] = 0
             return RoleMatchResult(
