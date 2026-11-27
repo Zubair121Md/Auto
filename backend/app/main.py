@@ -42,6 +42,16 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    @app.get("/")
+    def root() -> dict:
+        return {
+            "name": "ApplyPilot AI",
+            "status": "ok",
+            "health": "/health",
+            "docs": "/docs",
+            "api": "/api/v1",
+        }
+
     app.include_router(health.router)
     app.include_router(profile.router)
     app.include_router(jobs.router)
