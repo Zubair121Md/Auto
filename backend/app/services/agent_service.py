@@ -127,24 +127,78 @@ def create_pilot_task(db: Session) -> AgentTask:
     return create_assist_task(db, app.id)
 
 
+def reclaim_stale_tasks(db: Session, *, older_than_seconds: int = 90) -> int:
+    """Return stuck claimed/running tasks to queued so the worker can move on."""
+    cutoff = datetime.now(timezone.utc).timestamp() - older_than_seconds
+    stale = (
+        db.query(AgentTask)
+        .filter(AgentTask.status.in_(["claimed", "running"]))
+        .all()
+    )
+    n = 0
+    for task in stale:
+        updated = task.updated_at
+        if updated and updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        if not updated or updated.timestamp() > cutoff:
+            continue
+        # Assist apply may legitimately stay open while user reviews — only reclaim verify
+        if task.task_type == "assist_apply" and task.status == "running":
+            continue
+        task.status = "queued"
+        task.worker_id = None
+        task.last_error = "reclaimed_stale"
+        task.updated_at = datetime.now(timezone.utc)
+        n += 1
+    if n:
+        db.commit()
+    return n
+
+
+def delete_task(db: Session, task_id: UUID) -> dict[str, str]:
+    profile = get_or_create_profile(db)
+    task = (
+        db.query(AgentTask)
+        .filter(AgentTask.id == task_id, AgentTask.candidate_profile_id == profile.id)
+        .first()
+    )
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    db.delete(task)
+    db.commit()
+    return {"status": "deleted", "id": str(task_id)}
+
+
 def claim_next_task(db: Session, worker_id: str) -> Optional[AgentTask]:
     profile = get_or_create_profile(db)
+    reclaim_stale_tasks(db, older_than_seconds=90)
+    # Prefer fast verify_posting tasks first so Jobs fill quickly
     task = (
         db.query(AgentTask)
         .filter(
             AgentTask.candidate_profile_id == profile.id,
             AgentTask.status == "queued",
+            AgentTask.task_type == "verify_posting",
         )
         .order_by(AgentTask.created_at.asc())
         .first()
     )
+    if not task:
+        task = (
+            db.query(AgentTask)
+            .filter(
+                AgentTask.candidate_profile_id == profile.id,
+                AgentTask.status == "queued",
+            )
+            .order_by(AgentTask.created_at.asc())
+            .first()
+        )
     if not task:
         heartbeat_worker(db, worker_id, status="online")
         return None
     task.status = "claimed"
     task.worker_id = worker_id
     task.updated_at = datetime.now(timezone.utc)
-    # Keep worker row fresh without nested commits mid-claim
     row = db.query(AgentWorker).filter(AgentWorker.worker_id == worker_id).first()
     if not row:
         row = AgentWorker(worker_id=worker_id, platform="macos", status="busy")

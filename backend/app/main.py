@@ -1,7 +1,9 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 
 from app.api.routes import agent, applications, health, jobs, portal, profile, settings as settings_routes
 from app.core.config import get_settings
@@ -54,6 +56,19 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["*"],
     )
+
+    @app.exception_handler(OperationalError)
+    async def db_operational_error(_: Request, exc: OperationalError):
+        # Always return JSON + let CORS middleware attach headers (avoids fake CORS errors)
+        detail = str(exc.orig) if getattr(exc, "orig", None) else str(exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Database busy (connection pool). Retry in a few seconds.",
+                "error": detail[:300],
+            },
+        )
+
     @app.get("/")
     def root() -> dict:
         return {

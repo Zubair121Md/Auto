@@ -1,10 +1,11 @@
 import path from "node:path";
-import { chromium, type BrowserContext, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 
 export type LaunchedBrowser = {
   context: BrowserContext;
   page: Page;
   profilePath: string;
+  browser?: Browser;
 };
 
 /**
@@ -26,6 +27,19 @@ export async function launchBrowser(): Promise<LaunchedBrowser> {
   return { context, page, profilePath };
 }
 
+/** Lightweight headless browser for fast posting checks (no profile). */
+export async function launchVerifyBrowser(): Promise<LaunchedBrowser> {
+  const browser = await chromium.launch({
+    headless: true,
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    userAgent: "ApplyPilotBot/1.0",
+  });
+  const page = await context.newPage();
+  return { context, page, profilePath: "(ephemeral)", browser };
+}
+
 export async function openUrl(page: Page, url: string): Promise<void> {
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 });
 }

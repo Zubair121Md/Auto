@@ -2,18 +2,18 @@
  * Long-running local worker:
  * - registers + heartbeats with the API
  * - claims next task (assist_apply or verify_posting)
- * - opens Playwright for verify / assist
+ * - HTTP-first verify (fast), Playwright only when needed
  *
  * Usage: npm run worker
  */
 import { api, type AgentTask } from "./api/backendClient.js";
 import { getAdapter } from "./adapters/index.js";
-import { launchBrowser, openUrl } from "./browser/browserManager.js";
+import { launchBrowser, launchVerifyBrowser, openUrl } from "./browser/browserManager.js";
 import { handleOpenQuestions } from "./form/formFiller.js";
-import { verifyPostingActive } from "./verify/verifyPosting.js";
+import { verifyPostingActive, verifyPostingHttp } from "./verify/verifyPosting.js";
 
 const workerId = process.env.WORKER_ID || "local-mac";
-const pollMs = Number(process.env.WORKER_POLL_MS || 8000);
+const pollMs = Number(process.env.WORKER_POLL_MS || 3000);
 
 async function processVerify(task: AgentTask) {
   const url = task.payload_json?.canonical_url || task.payload_json?.job?.canonical_url;
@@ -25,16 +25,27 @@ async function processVerify(task: AgentTask) {
   await api.updateTask(task.id, { status: "running" });
   await api.heartbeat(workerId, "busy", { task_id: task.id, task_type: "verify_posting" });
 
-  const { context, page } = await launchBrowser();
   try {
-    const result = await verifyPostingActive(page, url);
-    console.log(`[verify] active=${result.active} reason=${result.reason}`);
-    await api.verifyResult(task.id, result);
+    const http = await verifyPostingHttp(url);
+    if (http) {
+      console.log(`[verify] http active=${http.active} reason=${http.reason}`);
+      await api.verifyResult(task.id, http);
+      return;
+    }
+
+    const { context, page, browser } = await launchVerifyBrowser();
+    try {
+      const result = await verifyPostingActive(page, url);
+      console.log(`[verify] playwright active=${result.active} reason=${result.reason}`);
+      await api.verifyResult(task.id, result);
+    } finally {
+      await context.close().catch(() => undefined);
+      await browser?.close().catch(() => undefined);
+    }
   } catch (err) {
     console.error(err);
     await api.updateTask(task.id, { status: "failed", error: String(err) });
   } finally {
-    await context.close().catch(() => undefined);
     await api.heartbeat(workerId, "online", {});
   }
 }
@@ -100,13 +111,11 @@ async function main() {
   console.log(`API: ${process.env.BACKEND_API_URL || "http://127.0.0.1:8000"}`);
   console.log(`Worker id: ${workerId}`);
   await api.registerWorker(workerId, process.platform);
-  console.log("Registered. Polling for assist_apply / verify_posting tasks…");
-  console.log("(Queue verify from API: POST /api/v1/agent/tasks/verify-batch)\n");
+  console.log("Registered. Prefer verify_posting; HTTP-first checks for speed.\n");
 
-  // Heartbeat timer
   setInterval(() => {
     api.heartbeat(workerId, "online").catch((err) => console.warn("heartbeat failed", err));
-  }, 30_000);
+  }, 45_000);
 
   for (;;) {
     try {

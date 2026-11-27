@@ -539,6 +539,14 @@ export async function queuePilotFill(): Promise<AgentTask> {
   return json(await apiFetch('/api/v1/agent/tasks/pilot', { method: 'POST' }))
 }
 
+export async function deleteAgentTask(taskId: string): Promise<{ status: string; id: string }> {
+  return json(await apiFetch(`/api/v1/agent/tasks/${taskId}`, { method: 'DELETE' }))
+}
+
+export async function reclaimStaleTasks(): Promise<{ reclaimed: number }> {
+  return json(await apiFetch('/api/v1/agent/tasks/reclaim-stale', { method: 'POST' }))
+}
+
 export type ApplicationReview = {
   packet: {
     application_id: string

@@ -7,7 +7,7 @@ export function BrowserAgentStatus() {
   const status = useQuery({
     queryKey: ['worker-status'],
     queryFn: fetchWorkerStatus,
-    refetchInterval: 5_000,
+    refetchInterval: 10_000,
     retry: 1,
   })
 

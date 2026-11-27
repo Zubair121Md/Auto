@@ -123,4 +123,6 @@ export const api = {
       body: JSON.stringify({ worker_id: workerId, status, meta }),
     }),
   workersStatus: () => json("/api/v1/agent/workers/status"),
+  deleteTask: (taskId: string) =>
+    json(`/api/v1/agent/tasks/${taskId}`, { method: "DELETE" }),
 };
