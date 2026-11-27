@@ -16,20 +16,19 @@ Never commit `.env`. Never put the secret key in the frontend.
 | Publishable key | saved locally in `.env` as `SUPABASE_ANON_KEY` |
 | Secret key | saved locally in `.env` as `SUPABASE_SERVICE_ROLE_KEY` |
 
-## What is still missing (required)
+## DATABASE_URL for Render (critical)
 
-**Postgres Database URI** — the API keys above are **not** enough for FastAPI/SQLAlchemy.
+Supabase **direct** host `db.*.supabase.co` is **IPv6-only**. Render often cannot reach it → `Network is unreachable`.
 
-1. Open Supabase → **Project Settings → Database**
-2. **Connection string → URI**
-3. Choose **Session pooler** (good for Render)
-4. Replace `[YOUR-PASSWORD]` with the database password you set at project creation  
-   (Reset password there if you forgot it)
-5. It looks like:
-   ```text
-   postgresql://postgres.piaezmpljbabdojmfejs:YOUR_PASSWORD@aws-0-ap-south-1.pooler.supabase.com:5432/postgres
-   ```
-6. Paste that URI here (or into Render env as `DATABASE_URL`)
+Use this **Session pooler** URI (IPv4) as `DATABASE_URL` on Render:
+
+```text
+postgresql://postgres.piaezmpljbabdojmfejs:Zzuubbaaiirr%4012@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres
+```
+
+- Username must be `postgres.piaezmpljbabdojmfejs` (not bare `postgres`)
+- Keep `%4012` (that is your `@` in the password)
+- Host: `aws-1-ap-northeast-1.pooler.supabase.com` port `5432`
 
 ---
 
