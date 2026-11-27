@@ -26,6 +26,7 @@ export type ApplyPacket = {
     company?: string;
     canonical_url?: string;
     location?: string;
+    description_text?: string;
   };
   candidate: {
     full_name: string;
