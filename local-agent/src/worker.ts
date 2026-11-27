@@ -5,7 +5,12 @@
  */
 import { api, type AgentTask } from "./api/backendClient.js";
 import { getAdapter } from "./adapters/index.js";
-import { launchBrowser, launchVerifyBrowser, openUrl } from "./browser/browserManager.js";
+import {
+  launchBrowser,
+  launchVerifyBrowser,
+  normalizeJobUrl,
+  openUrl,
+} from "./browser/browserManager.js";
 import { runApplyWizard } from "./form/wizardRunner.js";
 import { verifyPostingActive, verifyPostingHttp } from "./verify/verifyPosting.js";
 
@@ -47,20 +52,30 @@ async function processVerify(task: AgentTask) {
 
 async function processAssist(task: AgentTask) {
   const packet = task.payload_json;
-  const url = packet.job?.canonical_url;
+  const rawUrl =
+    packet.job?.canonical_url ||
+    packet.canonical_url ||
+    (packet as { open_form_url?: string }).open_form_url ||
+    "";
+  const url = normalizeJobUrl(rawUrl);
   if (!url) {
-    await api.updateTask(task.id, { status: "failed", error: "missing url" });
+    await api.updateTask(task.id, {
+      status: "failed",
+      error: `missing/invalid url: ${rawUrl || "(empty)"}`,
+    });
     return;
   }
-  console.log(`\n[assist] ${packet.job?.title} @ ${packet.job?.company}`);
+  console.log(`\n[assist] ${packet.job?.title || packet.job_title} @ ${packet.job?.company || packet.company_name}`);
+  console.log(`[assist] URL: ${url}`);
   await api.updateTask(task.id, { status: "running" });
   await api.heartbeat(workerId, "busy", { task_id: task.id, task_type: "assist_apply" });
 
   const adapter = getAdapter(url);
   console.log(`ATS adapter: ${adapter.kind}`);
 
-  // Always headed for assist — you need to see Next/Submit.
-  const { context, page } = await launchBrowser({ headless: false });
+  // Fresh headed Chromium (not a locked persistent profile → about:blank)
+  const launched = await launchBrowser({ headless: false });
+  const { context, page, browser } = launched;
   try {
     await openUrl(page, url);
     const wizard = await runApplyWizard(page, packet as never, adapter);
@@ -69,7 +84,8 @@ async function processAssist(task: AgentTask) {
     console.log("Filled:", wizard.filled);
     if (wizard.notes.length) console.log("Notes:", wizard.notes.slice(0, 20));
 
-    const finalUrl = page.url();
+    // Prefer the page the wizard ended on (may be a popup)
+    const finalUrl = normalizeJobUrl(page.url()) || url;
 
     if (wizard.paused_at === "no_form" || wizard.filled.length === 0) {
       await api.updateTask(task.id, {
@@ -87,7 +103,7 @@ async function processAssist(task: AgentTask) {
         },
         error: wizard.paused_at === "no_form" ? "apply_form_not_opened" : "no_fields_filled",
       });
-      console.log("*** NEEDS YOU — browser left open ***");
+      console.log("*** NEEDS YOU — browser left open (close when done) ***");
     } else {
       await api.updateTask(task.id, {
         status: "awaiting_approval",
@@ -104,15 +120,20 @@ async function processAssist(task: AgentTask) {
           message: wizard.message,
         },
       });
-      console.log("*** YOUR TURN — click the highlighted Submit when ready ***");
+      console.log("*** YOUR TURN — click Submit, then close the browser ***");
     }
 
-    await new Promise<void>((resolve) => context.on("close", () => resolve()));
+    await new Promise<void>((resolve) => {
+      const done = () => resolve();
+      context.on("close", done);
+      browser?.on("disconnected", done);
+    });
     await api.updateTask(task.id, { status: "done" });
   } catch (err) {
     console.error(err);
     await api.updateTask(task.id, { status: "failed", error: String(err) });
     await context.close().catch(() => undefined);
+    await browser?.close().catch(() => undefined);
   } finally {
     await api.heartbeat(workerId, "online", {});
   }
