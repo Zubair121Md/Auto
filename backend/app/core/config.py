@@ -45,14 +45,23 @@ class Settings(BaseSettings):
 
     require_user_approval_before_submit: bool = True
 
+    # semi_automatic = prepare + fill, pause for approval
+    # automatic = may submit only on explicitly permitted integrations (still no CAPTCHA bypass)
+    application_mode: str = "semi_automatic"
+
     # Polite pacing for permitted outbound APIs (seconds between calls per source)
     source_request_gap_seconds: float = 8.0
 
-    # Scheduled Remotive search — minimum 15 minutes
+    # Continuous multi-source discovery — minimum 15 minutes
     scheduler_enabled: bool = True
     scheduler_interval_minutes: int = 60
-    scheduler_default_query: str = "python OR analyst OR developer"
+    scheduler_default_query: str = "python OR analyst OR developer OR business"
     scheduler_search_limit: int = 20
+    scheduler_sources: str = "remotive,arbeitnow,greenhouse,lever,adzuna"
+
+    adzuna_app_id: str = ""
+    adzuna_app_key: str = ""
+    adzuna_country: str = "in"
 
     @field_validator("database_url", mode="before")
     @classmethod

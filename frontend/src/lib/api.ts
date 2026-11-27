@@ -133,18 +133,48 @@ export async function searchRemoteJobs(payload: {
   source?: string
   query?: string
   limit?: number
+  sources?: string
 }): Promise<JobSearchResult> {
   return json(
     await fetch(apiUrl('/api/v1/jobs/search'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        source: payload.source ?? 'remotive',
+        source: payload.source ?? 'all',
         query: payload.query ?? '',
         limit: payload.limit ?? 20,
+        sources: payload.sources ?? '',
       }),
     }),
   )
+}
+
+export async function discoverJobs(payload: {
+  query?: string
+  limit?: number
+  sources?: string
+} = {}): Promise<JobSearchResult> {
+  return json(
+    await fetch(apiUrl('/api/v1/jobs/discover'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: 'all',
+        query: payload.query ?? 'python OR analyst OR developer OR business',
+        limit: payload.limit ?? 20,
+        sources: payload.sources ?? '',
+      }),
+    }),
+  )
+}
+
+export async function fetchJobStats(): Promise<{
+  jobs_total: number
+  strong_matches: number
+  interested: number
+  saved: number
+}> {
+  return json(await fetch(apiUrl('/api/v1/jobs/stats')))
 }
 
 export async function updateJobState(
@@ -157,14 +187,18 @@ export async function updateJobState(
 export type AppSettings = {
   app_env: string
   ai_provider: string
+  application_mode: string
   require_user_approval_before_submit: boolean
   source_request_gap_seconds: number
   supabase_configured: boolean
+  adzuna_configured?: boolean
   database_host_hint: string
   scheduler: {
     enabled: boolean
     interval_minutes: number
     request_gap_seconds: number
+    sources?: string
+    application_mode?: string
     running: boolean
     jobs: { id: string; next_run_time: string | null }[]
     last_run: { status: string; finished_at: string; detail: string }
@@ -174,7 +208,9 @@ export type AppSettings = {
     human_approval_required: boolean
     no_captcha_bypass: boolean
     no_bot_evasion: boolean
+    no_linkedin_naukri_scrape?: boolean
     polite_pacing_only: boolean
+    continuous_sources?: string
   }
 }
 

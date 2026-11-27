@@ -1,106 +1,118 @@
-import { useQuery } from '@tanstack/react-query'
-import { fetchHealth } from '../lib/api'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
+import { discoverJobs, fetchHealth, fetchJobStats, fetchSettings } from '../lib/api'
 
 export function DashboardPage() {
-  const health = useQuery({
-    queryKey: ['health'],
-    queryFn: fetchHealth,
-    refetchInterval: 30_000,
+  const queryClient = useQueryClient()
+  const health = useQuery({ queryKey: ['health'], queryFn: fetchHealth, refetchInterval: 30_000 })
+  const stats = useQuery({ queryKey: ['job-stats'], queryFn: fetchJobStats, refetchInterval: 30_000 })
+  const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings })
+
+  const discover = useMutation({
+    mutationFn: () => discoverJobs({ limit: 25 }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
+      await queryClient.invalidateQueries({ queryKey: ['settings'] })
+    },
   })
 
   return (
     <section className="space-y-6">
-      <div>
-        <h1
-          className="text-3xl text-[var(--ink)]"
-          style={{ fontFamily: 'Fraunces, Georgia, serif' }}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm font-medium text-[var(--accent)]">Command center</p>
+          <h1
+            className="mt-1 text-3xl text-[var(--ink)]"
+            style={{ fontFamily: 'Fraunces, Georgia, serif' }}
+          >
+            Dashboard
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm text-[var(--ink-muted)]">
+            Continuous discovery across official APIs. Matching uses your role tracks, resumes,
+            and LPA targets. Side chat can run discovery without hunting menus.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={discover.isPending}
+          onClick={() => discover.mutate()}
         >
-          Dashboard
-        </h1>
-        <p className="mt-2 max-w-2xl text-[var(--ink-muted)]">
-          Discover jobs, prepare materials, pause for your review, then upload only after
-          you approve. Edits you make are remembered and reused on later applications.
+          {discover.isPending ? 'Discovering…' : 'Run discovery now'}
+        </button>
+      </div>
+
+      {discover.data && (
+        <p className="rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
+          +{discover.data.created} new · {discover.data.updated} updated
+          {discover.data.per_source
+            ? ` · ${Object.keys(discover.data.per_source).join(', ')}`
+            : ''}
         </p>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Jobs in pipeline" value={String(stats.data?.jobs_total ?? '—')} />
+        <StatCard label="Strong matches" value={String(stats.data?.strong_matches ?? '—')} />
+        <StatCard label="Interested" value={String(stats.data?.interested ?? '—')} />
+        <StatCard label="Saved" value={String(stats.data?.saved ?? '—')} />
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <StatCard label="Jobs discovered" value="—" hint="Phase 3" />
-        <StatCard label="Ready for your review" value="—" hint="Approval queue" />
-        <StatCard label="Submitted by you" value="—" hint="Never auto-sent" />
-      </div>
-
-      <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-6 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">System status</h2>
-            <p className="mt-1 text-sm text-[var(--ink-muted)]">
-              Backend health and submission policy
-            </p>
-          </div>
-          {health.isLoading && (
-            <span className="text-sm text-[var(--ink-muted)]">Checking…</span>
-          )}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
+          <h2 className="font-semibold">Live system</h2>
           {health.isError && (
-            <span className="text-sm text-[var(--warn)]">
-              Backend unreachable — start the API on port 8000
-            </span>
+            <p className="mt-2 text-sm text-[var(--warn)]">API unreachable — check VITE_API_BASE / Render.</p>
           )}
           {health.data && (
-            <span
-              className={[
-                'rounded-full px-3 py-1 text-xs font-semibold',
-                health.data.status === 'ok'
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'bg-amber-50 text-[var(--warn)]',
-              ].join(' ')}
-            >
-              {health.data.status}
-            </span>
+            <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+              <StatusRow label="API" value={health.data.status} />
+              <StatusRow label="Database" value={health.data.database} />
+              <StatusRow label="Mode" value={settings.data?.application_mode ?? 'semi_automatic'} />
+              <StatusRow
+                label="Scheduler"
+                value={
+                  settings.data?.scheduler.enabled
+                    ? `every ${settings.data.scheduler.interval_minutes}m`
+                    : 'off'
+                }
+              />
+            </dl>
           )}
         </div>
 
-        {health.data && (
-          <dl className="mt-5 grid gap-3 sm:grid-cols-2">
-            <StatusRow label="Database" value={health.data.database} />
-            <StatusRow label="Environment" value={health.data.app_env} />
-            <StatusRow label="AI provider" value={health.data.ai_provider} />
-            <StatusRow
-              label="Submit only after approval"
-              value={
-                health.data.require_user_approval_before_submit ? 'Enabled' : 'Disabled'
-              }
-            />
-          </dl>
-        )}
-      </div>
-
-      <div className="rounded-[var(--radius)] border border-[var(--line)] bg-[var(--accent-soft)] p-6">
-        <h2 className="text-lg font-semibold text-[var(--accent)]">How submission works</h2>
-        <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-[var(--ink)]">
-          <li>ApplyPilot prepares the application and documents.</li>
-          <li>You get a clear review message — nothing is uploaded yet.</li>
-          <li>Approve to upload, or edit first.</li>
-          <li>Your edits are learned and applied to remaining applications.</li>
-        </ol>
+        <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
+          <h2 className="font-semibold">Roadmap in product</h2>
+          <ul className="mt-3 space-y-2 text-sm text-[var(--ink-muted)]">
+            <li>✓ Phase 1 — Profile + multi-source discovery (APIs)</li>
+            <li>✓ Phase 2 — Role/LPA matching & ranking</li>
+            <li>→ Phase 3 — Playwright form assist + approval queue</li>
+            <li>○ Phase 4 — Tracker, reminders, interview prep</li>
+            <li>○ Phase 5 — More official integrations</li>
+          </ul>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link to="/jobs" className="btn-secondary">
+              Jobs feed
+            </Link>
+            <Link to="/profile" className="btn-secondary">
+              Edit profile / LPA
+            </Link>
+            <Link to="/settings" className="btn-secondary">
+              Sources & mode
+            </Link>
+          </div>
+        </div>
       </div>
     </section>
   )
 }
 
-function StatCard({
-  label,
-  value,
-  hint,
-}: {
-  label: string
-  value: string
-  hint: string
-}) {
+function StatCard({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5 shadow-sm">
-      <p className="text-sm text-[var(--ink-muted)]">{label}</p>
+    <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-4 shadow-sm">
+      <p className="text-xs uppercase tracking-wide text-[var(--ink-muted)]">{label}</p>
       <p className="mt-2 text-3xl font-semibold tracking-tight">{value}</p>
-      <p className="mt-1 text-xs text-[var(--ink-muted)]">{hint}</p>
     </div>
   )
 }
@@ -108,8 +120,8 @@ function StatCard({
 function StatusRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg bg-[var(--paper)] px-3 py-2">
-      <dt className="text-xs uppercase tracking-wide text-[var(--ink-muted)]">{label}</dt>
-      <dd className="mt-0.5 text-sm font-medium">{value}</dd>
+      <dt className="text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">{label}</dt>
+      <dd className="font-medium">{value}</dd>
     </div>
   )
 }

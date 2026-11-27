@@ -43,4 +43,6 @@ export type JobSearchResult = {
   updated: number
   jobs: Job[]
   message?: string | null
+  per_source?: Record<string, { created: number; updated: number; count: number }> | null
+  errors?: string[] | null
 }

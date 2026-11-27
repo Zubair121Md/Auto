@@ -87,13 +87,32 @@ export function SettingsPage() {
         </div>
       </div>
 
+      <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5 text-sm">
+        <h2 className="text-lg font-semibold">Application mode</h2>
+        <p className="mt-2 text-[var(--ink-muted)]">
+          Current: <strong>{settings?.application_mode ?? 'semi_automatic'}</strong>
+        </p>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-[var(--ink-muted)]">
+          <li>
+            <strong>semi_automatic</strong> — find, match, prepare/fill; you approve before submit
+          </li>
+          <li>
+            <strong>automatic</strong> — only for explicitly permitted integrations; still no
+            CAPTCHA bypass (set APPLICATION_MODE on the server)
+          </li>
+        </ul>
+        <p className="mt-2 text-xs text-[var(--ink-muted)]">
+          Continuous sources: {settings?.policy.continuous_sources ?? 'remotive,arbeitnow,greenhouse,lever,adzuna'}
+        </p>
+      </div>
+
       <div className="rounded-[var(--radius)] border border-[var(--line)] bg-[var(--accent-soft)] p-5 text-sm">
         <p className="font-semibold text-[var(--accent)]">Safety policy</p>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-[var(--ink)]">
-          <li>Human approval required before any final submit</li>
+          <li>Human approval required before any final submit (semi-auto)</li>
           <li>No CAPTCHA / MFA bypass</li>
-          <li>No bot-detection evasion — only polite rate-limit spacing</li>
-          <li>Naukri / LinkedIn / Indeed stay on Manual import unless an official API is configured</li>
+          <li>No LinkedIn/Naukri login scraping</li>
+          <li>24/7 discovery uses official APIs only with polite pacing</li>
         </ul>
       </div>
 

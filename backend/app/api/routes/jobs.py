@@ -40,7 +40,31 @@ async def search_jobs(
         updated=result["updated"],
         jobs=result["jobs"],
         message=result.get("message"),
+        per_source=result.get("per_source"),
+        errors=result.get("errors"),
     )
+
+
+@router.post("/jobs/discover", response_model=JobSearchResult)
+async def discover_jobs(
+    payload: JobSearchRequest, db: Session = Depends(get_db)
+) -> JobSearchResult:
+    data = payload.model_dump()
+    data["source"] = "all"
+    result = await job_service.discover_all(db, data)
+    return JobSearchResult(
+        created=result["created"],
+        updated=result["updated"],
+        jobs=result["jobs"],
+        message=result.get("message"),
+        per_source=result.get("per_source"),
+        errors=result.get("errors"),
+    )
+
+
+@router.get("/jobs/stats")
+def jobs_stats(db: Session = Depends(get_db)) -> dict:
+    return job_service.job_stats(db)
 
 
 @router.get("/jobs", response_model=list[JobOut])

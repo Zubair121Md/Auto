@@ -1,6 +1,7 @@
 """Honest registry of job sources and how ApplyPilot may access them.
 
-We do NOT scrape behind login, bypass CAPTCHA/MFA, or invent private APIs.
+Continuous discovery uses official/public APIs only.
+We do NOT scrape LinkedIn/Naukri behind login or bypass CAPTCHA/MFA.
 """
 
 from __future__ import annotations
@@ -9,72 +10,108 @@ from datetime import datetime, timezone
 
 SOURCE_CATALOG = [
     {
+        "source_name": "remotive",
+        "display_name": "Remotive",
+        "access_method": "official_public_api",
+        "status": "Available",
+        "enabled": True,
+        "base_url": "https://remotive.com/api/remote-jobs",
+        "reason": "Official public API — remote/worldwide. Runs on the 24/7 scheduler.",
+        "configuration_json": {
+            "docs": "https://remotive.com/api/remote-jobs",
+            "locations_hint": ["Remote", "Worldwide"],
+            "continuous": True,
+        },
+    },
+    {
+        "source_name": "arbeitnow",
+        "display_name": "Arbeitnow",
+        "access_method": "official_public_api",
+        "status": "Available",
+        "enabled": True,
+        "base_url": "https://www.arbeitnow.com/api/job-board-api",
+        "reason": "Public job-board API. Included in continuous discovery.",
+        "configuration_json": {
+            "docs": "https://www.arbeitnow.com/api/job-board-api",
+            "continuous": True,
+        },
+    },
+    {
+        "source_name": "greenhouse",
+        "display_name": "Greenhouse",
+        "access_method": "official_public_api",
+        "status": "Available",
+        "enabled": True,
+        "base_url": "https://boards-api.greenhouse.io",
+        "reason": "Public Job Board API across company boards. Continuous discovery enabled.",
+        "configuration_json": {
+            "docs": "https://developers.greenhouse.io/job-board.html",
+            "continuous": True,
+        },
+    },
+    {
+        "source_name": "lever",
+        "display_name": "Lever",
+        "access_method": "official_public_api",
+        "status": "Available",
+        "enabled": True,
+        "base_url": "https://api.lever.co/v0/postings",
+        "reason": "Public postings API for Lever-hosted careers. Continuous discovery enabled.",
+        "configuration_json": {
+            "docs": "https://github.com/lever/postings-api",
+            "continuous": True,
+        },
+    },
+    {
+        "source_name": "adzuna",
+        "display_name": "Adzuna",
+        "access_method": "official_api_key",
+        "status": "Requires configuration",
+        "enabled": True,
+        "base_url": "https://developer.adzuna.com",
+        "reason": "Official search API. Set ADZUNA_APP_ID + ADZUNA_APP_KEY to enable India/US search.",
+        "configuration_json": {
+            "docs": "https://developer.adzuna.com",
+            "setup": "ADZUNA_APP_ID / ADZUNA_APP_KEY",
+            "locations_hint": ["India", "United States", "Canada", "UAE"],
+            "continuous": True,
+        },
+    },
+    {
         "source_name": "manual_import",
         "display_name": "Manual URL / paste",
         "access_method": "user_provided",
         "status": "Available",
         "enabled": True,
         "base_url": None,
-        "reason": "You paste a job URL or description. Works for any site.",
+        "reason": "Fallback for any listing URL (optional — not required for continuous discovery).",
         "configuration_json": {"supports": ["url", "pasted_description"]},
-    },
-    {
-        "source_name": "remotive",
-        "display_name": "Remotive (public API)",
-        "access_method": "official_public_api",
-        "status": "Available",
-        "enabled": True,
-        "base_url": "https://remotive.com/api/remote-jobs",
-        "reason": "Official public JSON API for remote jobs. Good for Remote / worldwide.",
-        "configuration_json": {
-            "docs": "https://remotive.com/api/remote-jobs",
-            "locations_hint": ["Remote", "Worldwide"],
-        },
-    },
-    {
-        "source_name": "company_careers",
-        "display_name": "Company career pages",
-        "access_method": "manual_or_permitted_fetch",
-        "status": "Manual import",
-        "enabled": True,
-        "base_url": None,
-        "reason": (
-            "Paste career-page URLs or descriptions. Automated fetch only where the "
-            "site's terms allow and after review."
-        ),
-        "configuration_json": {},
     },
     {
         "source_name": "naukri",
         "display_name": "Naukri",
-        "access_method": "manual_import_only",
-        "status": "Manual import",
+        "access_method": "not_supported_scrape",
+        "status": "Unavailable",
         "enabled": False,
         "base_url": "https://www.naukri.com",
         "reason": (
-            "No official ApplyPilot partner API. Use Manual import with Naukri job URLs. "
-            "Automated scraping is not enabled."
+            "No official partner API. Continuous scraping behind login is not supported "
+            "(terms / bot protections). Use Greenhouse/Lever/Adzuna/Remotive instead, or paste a URL."
         ),
-        "configuration_json": {
-            "locations_hint": ["India", "Remote India"],
-            "example_search": "https://www.naukri.com/business-analyst-jobs",
-        },
+        "configuration_json": {"locations_hint": ["India"]},
     },
     {
         "source_name": "linkedin",
         "display_name": "LinkedIn Jobs",
-        "access_method": "manual_import_only",
-        "status": "Manual import",
+        "access_method": "not_supported_scrape",
+        "status": "Unavailable",
         "enabled": False,
         "base_url": "https://www.linkedin.com/jobs",
         "reason": (
-            "LinkedIn restricts automated access. Paste job links into Manual import. "
-            "Official partner APIs require LinkedIn approval."
+            "LinkedIn forbids unauthorized scraping/automation. Official partner APIs only. "
+            "Not enabled for 24/7 scrape."
         ),
-        "configuration_json": {
-            "locations_hint": ["India", "United States", "Canada", "UAE", "Remote"],
-            "example_search": "https://www.linkedin.com/jobs/search/?keywords=python%20developer",
-        },
+        "configuration_json": {},
     },
     {
         "source_name": "indeed",
@@ -83,59 +120,8 @@ SOURCE_CATALOG = [
         "status": "Requires configuration",
         "enabled": False,
         "base_url": "https://www.indeed.com",
-        "reason": (
-            "Indeed Publisher API needs your own publisher credentials. Until configured, "
-            "paste Indeed job URLs via Manual import."
-        ),
-        "configuration_json": {
-            "locations_hint": ["India", "United States", "Canada", "Remote"],
-            "setup": "Add Indeed Publisher API key in Settings when you have one.",
-        },
-    },
-    {
-        "source_name": "glassdoor",
-        "display_name": "Glassdoor",
-        "access_method": "manual_import_only",
-        "status": "Manual import",
-        "enabled": False,
-        "base_url": "https://www.glassdoor.com",
-        "reason": "No open job-search API for this app. Use Manual import.",
+        "reason": "Needs Indeed Publisher credentials. Prefer Adzuna for aggregated search.",
         "configuration_json": {},
-    },
-    {
-        "source_name": "wellfound",
-        "display_name": "Wellfound (AngelList)",
-        "access_method": "manual_import_only",
-        "status": "Manual import",
-        "enabled": False,
-        "base_url": "https://wellfound.com",
-        "reason": "Use Manual import for startup roles unless an official API is added later.",
-        "configuration_json": {"locations_hint": ["Remote", "United States", "India"]},
-    },
-    {
-        "source_name": "cisco_careers",
-        "display_name": "Cisco Careers",
-        "access_method": "manual_import_only",
-        "status": "Manual import",
-        "enabled": False,
-        "base_url": "https://jobs.cisco.com",
-        "reason": (
-            "Company career site — paste job URLs. Do not reverse-engineer private APIs."
-        ),
-        "configuration_json": {},
-    },
-    {
-        "source_name": "adzuna",
-        "display_name": "Adzuna",
-        "access_method": "official_api_key",
-        "status": "Requires configuration",
-        "enabled": False,
-        "base_url": "https://developer.adzuna.com",
-        "reason": "Official API available with free app_id/app_key. Not configured yet.",
-        "configuration_json": {
-            "setup": "Set ADZUNA_APP_ID and ADZUNA_APP_KEY in .env when ready.",
-            "locations_hint": ["India", "United States", "Canada", "UAE"],
-        },
     },
 ]
 

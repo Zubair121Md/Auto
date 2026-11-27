@@ -17,18 +17,23 @@ def get_app_settings() -> dict:
     return {
         "app_env": settings.app_env,
         "ai_provider": settings.ai_provider,
+        "application_mode": settings.application_mode,
         "require_user_approval_before_submit": (
             settings.require_user_approval_before_submit
         ),
         "source_request_gap_seconds": settings.source_request_gap_seconds,
         "scheduler": get_scheduler_status(),
         "supabase_configured": bool(settings.supabase_url),
+        "adzuna_configured": bool(settings.adzuna_app_id and settings.adzuna_app_key),
         "database_host_hint": _db_host_hint(settings.database_url),
         "policy": {
-            "human_approval_required": True,
+            "human_approval_required": settings.require_user_approval_before_submit
+            or settings.application_mode != "automatic",
             "no_captcha_bypass": True,
             "no_bot_evasion": True,
+            "no_linkedin_naukri_scrape": True,
             "polite_pacing_only": True,
+            "continuous_sources": settings.scheduler_sources,
         },
     }
 

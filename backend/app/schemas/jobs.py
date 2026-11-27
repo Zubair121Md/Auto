@@ -16,10 +16,11 @@ class ManualImportRequest(BaseModel):
 
 
 class JobSearchRequest(BaseModel):
-    source: str = "remotive"
+    source: str = "all"
     query: str = ""
     category: str = ""
     limit: int = Field(default=25, ge=1, le=100)
+    sources: str = ""  # comma list when source=all
 
 
 class JobOut(BaseModel):
@@ -62,6 +63,8 @@ class JobSearchResult(BaseModel):
     updated: int
     jobs: list[JobOut]
     message: Optional[str] = None
+    per_source: Optional[dict[str, Any]] = None
+    errors: Optional[list[str]] = None
 
 
 class JobStateRequest(BaseModel):

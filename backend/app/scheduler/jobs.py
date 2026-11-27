@@ -1,4 +1,4 @@
-"""Scheduled permitted job searches with polite pacing."""
+"""Scheduled multi-source discovery with polite pacing."""
 
 from __future__ import annotations
 
@@ -40,37 +40,40 @@ def get_scheduler_status() -> dict:
         "enabled": settings.scheduler_enabled,
         "interval_minutes": settings.scheduler_interval_minutes,
         "request_gap_seconds": settings.source_request_gap_seconds,
+        "sources": settings.scheduler_sources,
+        "application_mode": settings.application_mode,
         "running": scheduler.running,
         "jobs": jobs,
         "last_run": _last_run,
     }
 
 
-def _run_scheduled_remotive_search() -> None:
+def _run_continuous_discovery() -> None:
     settings = get_settings()
     _last_run["status"] = "running"
-    _last_run["detail"] = "Remotive scheduled search started"
+    _last_run["detail"] = f"Multi-source discovery: {settings.scheduler_sources}"
     db = SessionLocal()
     try:
         result = asyncio.run(
-            job_service.search_jobs(
+            job_service.discover_all(
                 db,
                 {
-                    "source": "remotive",
                     "query": settings.scheduler_default_query,
                     "limit": settings.scheduler_search_limit,
+                    "sources": settings.scheduler_sources,
                 },
             )
         )
         _last_run["status"] = "ok"
         _last_run["detail"] = (
-            f"created={result['created']} updated={result['updated']}"
+            f"created={result['created']} updated={result['updated']} "
+            f"sources={result.get('per_source')} errors={result.get('errors')}"
         )
-        logger.info("Scheduled Remotive search finished: %s", _last_run["detail"])
+        logger.info("Continuous discovery finished: %s", _last_run["detail"])
     except Exception as exc:  # noqa: BLE001
         _last_run["status"] = "error"
         _last_run["detail"] = str(exc)
-        logger.exception("Scheduled Remotive search failed")
+        logger.exception("Continuous discovery failed")
     finally:
         _last_run["finished_at"] = datetime.now(timezone.utc).isoformat()
         db.close()
@@ -86,15 +89,19 @@ def start_scheduler() -> None:
 
     minutes = max(15, int(settings.scheduler_interval_minutes))
     scheduler.add_job(
-        _run_scheduled_remotive_search,
+        _run_continuous_discovery,
         trigger=IntervalTrigger(minutes=minutes),
-        id="remotive_search",
+        id="continuous_discovery",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
     )
     scheduler.start()
-    logger.info("Scheduler started: Remotive every %s minutes", minutes)
+    logger.info(
+        "Scheduler started: multi-source every %s minutes (%s)",
+        minutes,
+        settings.scheduler_sources,
+    )
 
 
 def stop_scheduler() -> None:
@@ -110,6 +117,6 @@ def reschedule(interval_minutes: int) -> None:
             start_scheduler()
         return
     scheduler.reschedule_job(
-        "remotive_search",
+        "continuous_discovery",
         trigger=IntervalTrigger(minutes=minutes),
     )

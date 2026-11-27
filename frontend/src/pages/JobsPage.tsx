@@ -2,11 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  discoverJobs,
   fetchIntegrations,
   fetchJobs,
   fetchProfile,
-  importJob,
-  searchRemoteJobs,
   updateJobState,
 } from '../lib/api'
 import type { Job } from '../types/jobs'
@@ -19,15 +18,8 @@ export function JobsPage() {
   const [source, setSource] = useState('')
   const [workMode, setWorkMode] = useState('')
   const [lpaFit, setLpaFit] = useState('')
-  const [importForm, setImportForm] = useState({
-    url: '',
-    job_title: '',
-    company_name: '',
-    location: 'India',
-    description_text: '',
-  })
-  const [remotiveQuery, setRemotiveQuery] = useState('python developer')
   const [message, setMessage] = useState('')
+  const [query, setQuery] = useState('python OR analyst OR developer OR business')
 
   const filters = useMemo(
     () => ({
@@ -41,27 +33,19 @@ export function JobsPage() {
     [q, location, roleSlug, source, workMode, lpaFit],
   )
 
-  const jobsQuery = useQuery({
-    queryKey: ['jobs', filters],
-    queryFn: () => fetchJobs(filters),
-  })
+  const jobsQuery = useQuery({ queryKey: ['jobs', filters], queryFn: () => fetchJobs(filters) })
   const profileQuery = useQuery({ queryKey: ['profile'], queryFn: fetchProfile })
   const sourcesQuery = useQuery({ queryKey: ['integrations'], queryFn: fetchIntegrations })
 
-  const importMutation = useMutation({
-    mutationFn: () => importJob(importForm),
-    onSuccess: async (job) => {
-      setMessage(`Imported “${job.job_title}” → ${job.matched_role_name ?? 'unmatched'} · LPA ${job.lpa_fit_status ?? 'unknown'}`)
-      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
-    },
-    onError: (err: Error) => setMessage(err.message),
-  })
-
-  const searchMutation = useMutation({
-    mutationFn: () => searchRemoteJobs({ query: remotiveQuery, limit: 20 }),
+  const discoverMutation = useMutation({
+    mutationFn: () => discoverJobs({ query, limit: 25 }),
     onSuccess: async (result) => {
-      setMessage(`Remotive: ${result.created} new, ${result.updated} updated`)
+      const parts = Object.entries(result.per_source || {})
+        .map(([k, v]) => `${k} +${v.created}`)
+        .join(' · ')
+      setMessage(`Discovery: +${result.created} new, ${result.updated} updated. ${parts}`)
       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
     },
     onError: (err: Error) => setMessage(err.message),
   })
@@ -74,16 +58,19 @@ export function JobsPage() {
     },
   })
 
+  const continuous = (sourcesQuery.data ?? []).filter(
+    (s) => (s.configuration_json as { continuous?: boolean })?.continuous || s.status === 'Available',
+  )
+
   return (
-    <section className="space-y-8">
+    <section className="space-y-6">
       <div>
         <h1 className="text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
           Jobs
         </h1>
-        <p className="mt-2 max-w-3xl text-[var(--ink-muted)]">
-          Pull permitted public feeds (Remotive), or paste Naukri / LinkedIn / Indeed /
-          company career URLs. Each job is matched to a role track, resume, location prefs,
-          and target LPA.
+        <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
+          Continuous discovery from Greenhouse, Lever, Remotive, Arbeitnow, and Adzuna.
+          Each listing is scored against your role track, resume, location, and LPA.
         </p>
       </div>
 
@@ -93,94 +80,42 @@ export function JobsPage() {
         </p>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="space-y-3 rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
-          <h2 className="text-lg font-semibold">Manual import (any site)</h2>
-          <p className="text-sm text-[var(--ink-muted)]">
-            Paste a job link + description from Naukri, LinkedIn, Indeed, Cisco careers, etc.
-          </p>
-          <input
-            className="input"
-            placeholder="Job URL"
-            value={importForm.url}
-            onChange={(e) => setImportForm({ ...importForm, url: e.target.value })}
-          />
-          <div className="grid grid-cols-2 gap-3">
-            <input
-              className="input"
-              placeholder="Title"
-              value={importForm.job_title}
-              onChange={(e) => setImportForm({ ...importForm, job_title: e.target.value })}
-            />
-            <input
-              className="input"
-              placeholder="Company"
-              value={importForm.company_name}
-              onChange={(e) => setImportForm({ ...importForm, company_name: e.target.value })}
-            />
-          </div>
-          <input
-            className="input"
-            placeholder="Location (India, Remote, UAE…)"
-            value={importForm.location}
-            onChange={(e) => setImportForm({ ...importForm, location: e.target.value })}
-          />
-          <textarea
-            className="input min-h-28"
-            placeholder="Paste full JD including LPA if listed (e.g. 8-12 LPA)"
-            value={importForm.description_text}
-            onChange={(e) =>
-              setImportForm({ ...importForm, description_text: e.target.value })
-            }
-          />
+      <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="min-w-[16rem] flex-1 text-sm">
+            Discovery query
+            <input className="input mt-1" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </label>
           <button
             type="button"
             className="btn-primary"
-            disabled={importMutation.isPending}
-            onClick={() => importMutation.mutate()}
+            disabled={discoverMutation.isPending}
+            onClick={() => discoverMutation.mutate()}
           >
-            Import & match
+            {discoverMutation.isPending ? 'Running…' : 'Discover across all APIs'}
           </button>
         </div>
-
-        <div className="space-y-3 rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
-          <h2 className="text-lg font-semibold">Search Remotive (public API)</h2>
-          <p className="text-sm text-[var(--ink-muted)]">
-            Official remote-jobs API — good for Remote / worldwide. India portals stay on
-            Manual import until an official API is configured.
-          </p>
-          <input
-            className="input"
-            value={remotiveQuery}
-            onChange={(e) => setRemotiveQuery(e.target.value)}
-            placeholder="e.g. business analyst, python"
-          />
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={searchMutation.isPending}
-            onClick={() => searchMutation.mutate()}
-          >
-            {searchMutation.isPending ? 'Searching…' : 'Run Remotive search'}
-          </button>
-
-          <div className="border-t border-[var(--line)] pt-3">
-            <h3 className="text-sm font-semibold">Source status</h3>
-            <ul className="mt-2 max-h-40 space-y-1 overflow-auto text-xs text-[var(--ink-muted)]">
-              {(sourcesQuery.data ?? []).map((src) => (
-                <li key={src.id}>
-                  <span className="font-medium text-[var(--ink)]">{src.display_name}</span>
-                  {' — '}
-                  {src.status}
-                  {src.base_url ? ` · ${src.base_url}` : ''}
-                </li>
-              ))}
-            </ul>
-            <Link to="/settings" className="mt-2 inline-block text-sm text-[var(--accent)]">
-              Full source / location guide →
-            </Link>
-          </div>
+        <div className="mt-3 flex flex-wrap gap-2 text-xs text-[var(--ink-muted)]">
+          {(sourcesQuery.data ?? []).map((src) => (
+            <span
+              key={src.id}
+              className={[
+                'rounded-full px-2.5 py-1',
+                src.status === 'Available'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : src.status === 'Unavailable'
+                    ? 'bg-rose-50 text-rose-700'
+                    : 'bg-[var(--paper)]',
+              ].join(' ')}
+            >
+              {src.display_name}: {src.status}
+            </span>
+          ))}
         </div>
+        <p className="mt-2 text-xs text-[var(--ink-muted)]">
+          LinkedIn/Naukri continuous scrape is unavailable (terms). Optional paste remains in
+          Settings docs only — not required for the main pipeline.
+        </p>
       </div>
 
       <div className="flex flex-wrap gap-3 rounded-[var(--radius)] border border-[var(--line)] bg-white p-4">
@@ -196,8 +131,11 @@ export function JobsPage() {
         </select>
         <select className="input max-w-[10rem]" value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="">All sources</option>
-          <option value="manual_import">Manual</option>
-          <option value="remotive">Remotive</option>
+          {continuous.map((s) => (
+            <option key={s.source_name} value={s.source_name}>
+              {s.display_name}
+            </option>
+          ))}
         </select>
         <select className="input max-w-[9rem]" value={workMode} onChange={(e) => setWorkMode(e.target.value)}>
           <option value="">Work mode</option>
@@ -223,7 +161,7 @@ export function JobsPage() {
         ))}
         {!jobsQuery.isLoading && !(jobsQuery.data ?? []).length && (
           <p className="text-sm text-[var(--ink-muted)]">
-            No jobs yet. Import a JD or run a Remotive search.
+            No jobs yet — run discovery or wait for the 24/7 scheduler.
           </p>
         )}
       </div>
@@ -256,9 +194,9 @@ function JobCard({
       </div>
       <div className="mt-3 flex flex-wrap gap-2 text-xs">
         <Pill>
-          LPA JD: {job.lpa_min ?? '—'}–{job.lpa_max ?? '—'} ({job.lpa_fit_status ?? 'unknown'})
+          LPA: {job.lpa_min ?? '—'}–{job.lpa_max ?? '—'} ({job.lpa_fit_status ?? 'unknown'})
         </Pill>
-        <Pill>State: {job.user_state}</Pill>
+        <Pill>{job.user_state}</Pill>
         {job.canonical_url && job.canonical_url !== 'about:blank' && (
           <a
             href={job.canonical_url}

@@ -7,6 +7,10 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.integrations.adzuna import AdzunaAdapter
+from app.integrations.arbeitnow import ArbeitnowAdapter
+from app.integrations.greenhouse import GreenhouseAdapter
+from app.integrations.lever import LeverAdapter
 from app.integrations.manual_import import ManualImportAdapter
 from app.integrations.remotive import RemotiveAdapter
 from app.integrations.sources_registry import SOURCE_CATALOG, reviewed_at
@@ -16,12 +20,29 @@ from app.services.matching import pick_best_role
 from app.services.profile_service import get_or_create_profile
 from app.utils.normalize import normalize_job
 
+ADAPTERS = {
+    "remotive": RemotiveAdapter,
+    "arbeitnow": ArbeitnowAdapter,
+    "greenhouse": GreenhouseAdapter,
+    "lever": LeverAdapter,
+    "adzuna": AdzunaAdapter,
+}
+
 
 def ensure_sources(db: Session) -> list[SourceIntegration]:
     existing = {s.source_name: s for s in db.query(SourceIntegration).all()}
     changed = False
     for item in SOURCE_CATALOG:
-        if item["source_name"] in existing:
+        row = existing.get(item["source_name"])
+        if row:
+            row.display_name = item["display_name"]
+            row.access_method = item["access_method"]
+            row.status = item["status"]
+            row.enabled = item["enabled"]
+            row.base_url = item.get("base_url")
+            row.reason = item["reason"]
+            row.configuration_json = item.get("configuration_json") or {}
+            changed = True
             continue
         db.add(
             SourceIntegration(
@@ -139,26 +160,19 @@ async def search_jobs(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     profile = get_or_create_profile(db)
     ensure_sources(db)
     source = (payload.get("source") or "remotive").strip()
-    created = 0
-    updated = 0
-    jobs: list[Job] = []
+    if source == "all":
+        return await discover_all(db, payload)
 
-    if source == "remotive":
-        adapter = RemotiveAdapter()
-        try:
-            records = list(await adapter.search_jobs(payload))
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(
-                status_code=502, detail=f"Remotive search failed: {exc}"
-            ) from exc
-    elif source == "manual_import":
+    if source == "manual_import":
         return {
             "created": 0,
             "updated": 0,
             "jobs": [],
             "message": "Use /jobs/import for manual entries.",
         }
-    else:
+
+    adapter_cls = ADAPTERS.get(source)
+    if not adapter_cls:
         src = (
             db.query(SourceIntegration)
             .filter(SourceIntegration.source_name == source)
@@ -169,10 +183,76 @@ async def search_jobs(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
             status_code=400,
             detail=(
                 f"Source '{source}' is {status}. "
-                "Use Remotive search or Manual import (paste Naukri/LinkedIn/Indeed URLs)."
+                "Supported continuous sources: remotive, arbeitnow, greenhouse, lever, adzuna."
             ),
         )
 
+    adapter = adapter_cls()
+    try:
+        records = list(await adapter.search_jobs(payload))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502, detail=f"{source} search failed: {exc}"
+        ) from exc
+
+    return _ingest_records(db, profile, records)
+
+
+async def discover_all(db: Session, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Run all permitted continuous sources (24/7 scheduler uses this)."""
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    profile = get_or_create_profile(db)
+    ensure_sources(db)
+    payload = dict(payload or {})
+    payload.setdefault("query", settings.scheduler_default_query)
+    payload.setdefault("limit", settings.scheduler_search_limit)
+
+    sources = [
+        s.strip()
+        for s in (payload.get("sources") or settings.scheduler_sources).split(",")
+        if s.strip() and s.strip() in ADAPTERS
+    ]
+    created = 0
+    updated = 0
+    jobs: list[Job] = []
+    errors: list[str] = []
+    per_source: dict[str, dict[str, int]] = {}
+
+    for source in sources:
+        adapter = ADAPTERS[source]()
+        try:
+            records = list(await adapter.search_jobs(payload))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{source}: {exc}")
+            continue
+        result = _ingest_records(db, profile, records)
+        created += result["created"]
+        updated += result["updated"]
+        jobs.extend(result["jobs"])
+        per_source[source] = {
+            "created": result["created"],
+            "updated": result["updated"],
+            "count": len(result["jobs"]),
+        }
+
+    return {
+        "created": created,
+        "updated": updated,
+        "jobs": jobs,
+        "per_source": per_source,
+        "errors": errors,
+        "message": f"Discovery finished across {len(sources)} sources",
+    }
+
+
+def _ingest_records(
+    db: Session, profile: CandidateProfile, records: list[dict]
+) -> dict[str, Any]:
+    created = 0
+    updated = 0
+    jobs: list[Job] = []
     for raw in records:
         normalized = normalize_job(raw)
         job, is_new = upsert_normalized_job(db, normalized, profile)
@@ -181,8 +261,20 @@ async def search_jobs(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
             created += 1
         else:
             updated += 1
-
     return {"created": created, "updated": updated, "jobs": jobs}
+
+
+def job_stats(db: Session) -> dict[str, Any]:
+    total = db.query(Job).count()
+    interested = db.query(Job).filter(Job.user_state == "interested").count()
+    saved = db.query(Job).filter(Job.user_state == "saved").count()
+    strong = db.query(Job).filter(Job.match_score >= 55).count()
+    return {
+        "jobs_total": total,
+        "strong_matches": strong,
+        "interested": interested,
+        "saved": saved,
+    }
 
 
 def list_jobs(

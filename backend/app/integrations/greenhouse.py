@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from typing import Any, Iterable
+
+import httpx
+
+from app.core.config import get_settings
+from app.core.rate_limit import pacer
+from app.integrations.base import JobSourceAdapter
+
+# Public board tokens (Greenhouse Job Board API)
+DEFAULT_BOARDS = [
+    "stripe",
+    "airbnb",
+    "discord",
+    "figma",
+    "notion",
+    "cloudflare",
+    "datadog",
+    "gitlab",
+    "hashicorp",
+    "twilio",
+]
+
+
+class GreenhouseAdapter(JobSourceAdapter):
+    """Public boards API: https://boards-api.greenhouse.io/v1/boards/{token}/jobs"""
+
+    source_name = "greenhouse"
+    display_name = "Greenhouse"
+    status = "Available"
+
+    async def search_jobs(self, search_criteria: dict[str, Any]) -> Iterable[dict]:
+        settings = get_settings()
+        await pacer.wait(self.source_name, settings.source_request_gap_seconds)
+        query = (search_criteria.get("query") or "").strip().lower()
+        limit = int(search_criteria.get("limit") or 40)
+        boards = search_criteria.get("boards") or DEFAULT_BOARDS
+
+        jobs: list[dict] = []
+        async with httpx.AsyncClient(timeout=40.0) as client:
+            for board in boards:
+                if len(jobs) >= limit:
+                    break
+                await pacer.wait(self.source_name, max(2.0, settings.source_request_gap_seconds / 2))
+                url = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs"
+                try:
+                    response = await client.get(url, params={"content": "true"})
+                    if response.status_code >= 400:
+                        continue
+                    payload = response.json()
+                except Exception:  # noqa: BLE001
+                    continue
+
+                for item in payload.get("jobs") or []:
+                    title = item.get("title") or ""
+                    loc = ""
+                    if item.get("location") and isinstance(item["location"], dict):
+                        loc = item["location"].get("name") or ""
+                    desc = item.get("content") or ""
+                    blob = f"{title} {desc}".lower()
+                    if query and query not in blob and not all(
+                        part in blob for part in query.replace("|", " ").split() if len(part) > 2
+                    ):
+                        # soft filter: keep if any query token matches
+                        tokens = [t for t in query.replace("|", " ").split() if len(t) > 2]
+                        if tokens and not any(t in blob for t in tokens):
+                            continue
+                    jobs.append(
+                        {
+                            "source_name": self.source_name,
+                            "source_job_id": str(item.get("id")),
+                            "canonical_url": item.get("absolute_url") or "",
+                            "company_name": board.title(),
+                            "job_title": title,
+                            "location": loc or "Unknown",
+                            "description_text": desc,
+                            "posted_at": item.get("updated_at"),
+                            "source_metadata": {"board": board, "departments": item.get("departments")},
+                        }
+                    )
+                    if len(jobs) >= limit:
+                        break
+        return jobs
