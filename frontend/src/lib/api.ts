@@ -391,3 +391,59 @@ export async function rejectPortalListing(jobId: string, reason = ''): Promise<J
     }),
   )
 }
+
+export type AnswerMemory = {
+  id: string
+  question_raw: string
+  answer: string
+  source: string
+  times_used: number
+  updated_at: string
+}
+
+export type AgentTask = {
+  id: string
+  application_id: string
+  status: string
+  last_error: string
+  created_at: string
+}
+
+export async function createAssistTask(applicationId: string): Promise<AgentTask> {
+  return json(
+    await fetch(apiUrl('/api/v1/agent/tasks'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ application_id: applicationId }),
+    }),
+  )
+}
+
+export async function fetchAnswerMemory(): Promise<AnswerMemory[]> {
+  return json(await fetch(apiUrl('/api/v1/agent/answers')))
+}
+
+export async function saveAnswerMemory(question: string, answer: string): Promise<AnswerMemory> {
+  return json(
+    await fetch(apiUrl('/api/v1/agent/answers'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, answer, source: 'manual' }),
+    }),
+  )
+}
+
+export async function suggestAnswer(question: string): Promise<{
+  answer: string
+  confidence: number
+  needs_manual: boolean
+  sources: { source: string; title: string }[]
+}> {
+  return json(
+    await fetch(apiUrl('/api/v1/agent/answers/suggest'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question }),
+    }),
+  )
+}

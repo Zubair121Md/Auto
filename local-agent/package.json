@@ -6,7 +6,8 @@
   "description": "Local Playwright worker for ApplyPilot — visible browser, no credential export",
   "scripts": {
     "start": "tsx src/main.ts",
-    "open": "tsx src/main.ts open",
+    "open": "tsx src/main.ts",
+    "assist": "tsx src/assist.ts",
     "install:browsers": "playwright install chromium"
   },
   "dependencies": {

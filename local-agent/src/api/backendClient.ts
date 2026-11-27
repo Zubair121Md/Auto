@@ -1,0 +1,95 @@
+const BASE = (process.env.BACKEND_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+
+async function json<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`${res.status} ${path}: ${text}`);
+  }
+  if (res.status === 204) return undefined as T;
+  const body = await res.text();
+  if (!body || body === "null") return null as T;
+  return JSON.parse(body) as T;
+}
+
+export type ApplyPacket = {
+  application_id: string;
+  status: string;
+  job: {
+    title?: string;
+    company?: string;
+    canonical_url?: string;
+    location?: string;
+  };
+  candidate: {
+    full_name: string;
+    email: string;
+    phone?: string | null;
+    city?: string | null;
+    summary?: string;
+    linkedin_url?: string;
+    github_url?: string;
+    notice_period?: string;
+    expected_lpa?: number | string;
+  };
+  resume?: { label?: string; storage_path?: string | null };
+  saved_answers: { question: string; answer: string }[];
+};
+
+export type SuggestResult = {
+  answer: string;
+  confidence: number;
+  needs_manual: boolean;
+  sources: { source: string; title: string }[];
+};
+
+export type AgentTask = {
+  id: string;
+  application_id: string;
+  status: string;
+  payload_json: ApplyPacket;
+};
+
+export const api = {
+  packet: (applicationId: string) =>
+    json<ApplyPacket>(`/api/v1/agent/packet/${applicationId}`),
+  suggest: (question: string) =>
+    json<SuggestResult>("/api/v1/agent/answers/suggest", {
+      method: "POST",
+      body: JSON.stringify({ question }),
+    }),
+  saveAnswer: (question: string, answer: string, applicationId?: string) =>
+    json("/api/v1/agent/answers", {
+      method: "POST",
+      body: JSON.stringify({
+        question,
+        answer,
+        application_id: applicationId,
+        source: "manual",
+      }),
+    }),
+  createTask: (applicationId: string) =>
+    json<AgentTask>("/api/v1/agent/tasks", {
+      method: "POST",
+      body: JSON.stringify({ application_id: applicationId }),
+    }),
+  nextTask: (workerId: string) =>
+    json<AgentTask | null>("/api/v1/agent/tasks/next", {
+      method: "POST",
+      body: JSON.stringify({ worker_id: workerId }),
+    }),
+  updateTask: (
+    taskId: string,
+    body: { status?: string; result?: Record<string, unknown>; error?: string }
+  ) =>
+    json<AgentTask>(`/api/v1/agent/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+};

@@ -38,5 +38,5 @@ Locations: Jobs UI defaults to **India** (cities + remote aliases). Role tracks 
 - [x] Employer career pages (500+) — Greenhouse / Lever / Ashby / RSS catalog + batch crawler
 - [x] Extraction + QC + portal approve → publish live listings
 - [x] Phase 8b kickoff — `IMPLEMENTATION_AUDIT.md` + `local-agent/` Playwright scaffold (V2 idea)
-- [ ] Phase 8c — agent task APIs + Assist apply → local browser fill (Greenhouse/Lever)
+- [x] Phase 8c — RAG answer memory + agent tasks + Assist apply (local fill, save manual Q&A)
 - [ ] Phase 9 polish / analytics depth
