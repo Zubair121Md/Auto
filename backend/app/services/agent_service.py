@@ -537,8 +537,28 @@ def create_verify_tasks(db: Session, limit: int = 40) -> list[AgentTask]:
 
     profile = get_or_create_profile(db)
     verified = Job.qc_json.contains({"listing_verified": True})
+    from sqlalchemy.orm import load_only
+
+    from app.utils.experience_gate import is_junior_experience_job
+
     candidates = (
         db.query(Job)
+        .options(
+            load_only(
+                Job.id,
+                Job.canonical_url,
+                Job.job_title,
+                Job.company_name,
+                Job.location,
+                Job.work_mode,
+                Job.experience_min,
+                Job.experience_max,
+                Job.match_score,
+                Job.last_seen_at,
+                Job.status,
+                Job.qc_json,
+            )
+        )
         .filter(Job.status == "active")
         .filter(~Job.canonical_url.ilike("%example.com%"))
         .filter(~verified)
@@ -546,17 +566,15 @@ def create_verify_tasks(db: Session, limit: int = 40) -> list[AgentTask]:
         .limit(max(limit * 8, 80))
         .all()
     )
-    from app.utils.experience_gate import is_junior_experience_job
 
+    # Location/title/exp only — JDs were already gated at crawl ingest.
     jobs = [
         j
         for j in candidates
-        if is_india_eligible_job(
-            j.location or "", j.description_text or "", j.work_mode or ""
-        )
+        if is_india_eligible_job(j.location or "", "", j.work_mode or "")
         and is_junior_experience_job(
             j.job_title or "",
-            j.description_text or "",
+            "",
             j.experience_min,
             j.experience_max,
         )

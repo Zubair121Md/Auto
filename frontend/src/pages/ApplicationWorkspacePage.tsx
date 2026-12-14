@@ -20,7 +20,7 @@ export function ApplicationWorkspacePage() {
     queryKey: ['application-review', applicationId],
     queryFn: () => fetchApplicationReview(applicationId),
     enabled: Boolean(applicationId),
-    refetchInterval: 5_000,
+    refetchInterval: 15_000,
   })
 
   const app = (apps.data ?? []).find((a) => a.id === applicationId)

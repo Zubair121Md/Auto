@@ -5,8 +5,8 @@ import { discoverJobs, fetchHealth, fetchJobStats, fetchSettings } from '../lib/
 
 export function DashboardPage() {
   const queryClient = useQueryClient()
-  const health = useQuery({ queryKey: ['health'], queryFn: fetchHealth, refetchInterval: 30_000 })
-  const stats = useQuery({ queryKey: ['job-stats'], queryFn: fetchJobStats, refetchInterval: 30_000 })
+  const health = useQuery({ queryKey: ['health'], queryFn: fetchHealth, refetchInterval: 60_000 })
+  const stats = useQuery({ queryKey: ['job-stats'], queryFn: fetchJobStats, refetchInterval: 60_000 })
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings })
 
   const discover = useMutation({

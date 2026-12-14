@@ -21,7 +21,8 @@ import { verifyPostingActive, verifyPostingHttp } from "./verify/verifyPosting.j
 
 const workerId = process.env.WORKER_ID || "local-mac";
 /** Assist polls fast; verify can be slower. */
-const pollMs = Math.max(500, Number(process.env.WORKER_POLL_MS || 1000));
+/** Idle poll default 5s — 1s polling burned Supabase egress for empty claims. */
+const pollMs = Math.max(2000, Number(process.env.WORKER_POLL_MS || 5000));
 const VERIFY_PARALLEL = Math.max(1, Number(process.env.VERIFY_PARALLEL || 2));
 const VERIFY_USE_BROWSER = process.env.VERIFY_USE_BROWSER === "true";
 const ASSIST_ENABLED = process.env.ASSIST_ENABLED !== "false";

@@ -18,7 +18,7 @@ export function LocalAgentPage() {
   const status = useQuery({
     queryKey: ['worker-status'],
     queryFn: fetchWorkerStatus,
-    refetchInterval: 6_000,
+    refetchInterval: 20_000,
   })
   const pending = useQuery({
     queryKey: ['pending-verify'],

@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.integrations.adzuna import AdzunaAdapter
 from app.integrations.arbeitnow import ArbeitnowAdapter
@@ -630,7 +630,43 @@ def list_jobs(
     openable_only: bool = False,
     verified_only: bool = True,
 ) -> list[Job]:
-    query = db.query(Job).filter(Job.status != "expired")
+    # Omit heavy Text/JSONB columns — listing them on every /jobs poll was the
+    # main Supabase egress driver (full JDs shipped to Render + the browser).
+    query = db.query(Job).options(
+        load_only(
+            Job.id,
+            Job.source_name,
+            Job.source_job_id,
+            Job.canonical_url,
+            Job.company_name,
+            Job.job_title,
+            Job.location,
+            Job.work_mode,
+            Job.employment_type,
+            Job.experience_min,
+            Job.experience_max,
+            Job.salary_min,
+            Job.salary_max,
+            Job.salary_currency,
+            Job.salary_unit,
+            Job.lpa_min,
+            Job.lpa_max,
+            Job.posted_at,
+            Job.first_seen_at,
+            Job.last_seen_at,
+            Job.status,
+            Job.user_state,
+            Job.matched_role_slug,
+            Job.matched_role_name,
+            Job.matched_resume_id,
+            Job.lpa_fit_status,
+            Job.match_score,
+            Job.portal_status,
+            Job.qc_json,
+            Job.employer_board_id,
+            Job.published_at,
+        )
+    ).filter(Job.status != "expired")
     # Hide placeholder/test listing URLs from the feed
     query = query.filter(
         ~Job.canonical_url.ilike("%example.com%"),
@@ -661,10 +697,9 @@ def list_jobs(
         query = query.filter(~Job.id.in_(applied_ids))
     if q:
         like = f"%{q}%"
+        # Title/company only — scanning description_text on every search is costly egress.
         query = query.filter(
-            (Job.job_title.ilike(like))
-            | (Job.company_name.ilike(like))
-            | (Job.description_text.ilike(like))
+            (Job.job_title.ilike(like)) | (Job.company_name.ilike(like))
         )
 
     city_keys = [c.strip() for c in (cities or "").split(",") if c.strip()]
@@ -703,27 +738,26 @@ def list_jobs(
         func.coalesce(Job.posted_at, Job.first_seen_at).desc(),
         Job.match_score.desc().nullslast(),
     ).all()
+    # Crawl already gates on full JD text; list uses location/title/exp columns only
+    # so we never re-pull description_text for the feed.
     if city_keys:
         jobs = [
             j
             for j in jobs
-            if location_matches_cities(j.location, city_keys, j.description_text or "")
+            if location_matches_cities(j.location, city_keys, "")
         ]
     elif india_only:
         jobs = [
             j
             for j in jobs
-            if is_india_eligible_job(
-                j.location or "", j.description_text or "", j.work_mode or ""
-            )
+            if is_india_eligible_job(j.location or "", "", j.work_mode or "")
         ]
-    # 0–2 years only (fresher / junior)
     jobs = [
         j
         for j in jobs
         if is_junior_experience_job(
             j.job_title or "",
-            j.description_text or "",
+            "",
             j.experience_min,
             j.experience_max,
         )
@@ -736,6 +770,47 @@ def get_job(db: Session, job_id: UUID) -> Job:
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
+
+
+def job_to_list_dict(job: Job) -> dict[str, Any]:
+    """Serialize a list-row Job without touching deferred JD / blob columns."""
+    return {
+        "id": job.id,
+        "source_name": job.source_name,
+        "source_job_id": job.source_job_id,
+        "canonical_url": job.canonical_url,
+        "company_name": job.company_name,
+        "job_title": job.job_title,
+        "location": job.location,
+        "work_mode": job.work_mode,
+        "employment_type": job.employment_type,
+        "experience_min": job.experience_min,
+        "experience_max": job.experience_max,
+        "salary_min": job.salary_min,
+        "salary_max": job.salary_max,
+        "salary_currency": job.salary_currency,
+        "salary_unit": job.salary_unit,
+        "lpa_min": job.lpa_min,
+        "lpa_max": job.lpa_max,
+        "description_text": "",
+        "posted_at": job.posted_at,
+        "first_seen_at": job.first_seen_at,
+        "last_seen_at": job.last_seen_at,
+        "status": job.status,
+        "user_state": job.user_state,
+        "matched_role_slug": job.matched_role_slug,
+        "matched_role_name": job.matched_role_name,
+        "matched_resume_id": job.matched_resume_id,
+        "lpa_fit_status": job.lpa_fit_status,
+        "lpa_fit_explanation": None,
+        "match_score": job.match_score,
+        "match_explanation": None,
+        "portal_status": job.portal_status,
+        "extracted_json": {},
+        "qc_json": job.qc_json or {},
+        "employer_board_id": job.employer_board_id,
+        "published_at": job.published_at,
+    }
 
 
 def set_job_state(db: Session, job_id: UUID, state: str) -> Job:

@@ -107,7 +107,7 @@ def list_jobs(
     verified_only: bool = Query(default=True),
     db: Session = Depends(get_db),
 ) -> list[JobOut]:
-    return job_service.list_jobs(
+    jobs = job_service.list_jobs(
         db,
         q=q,
         location=location,
@@ -123,6 +123,9 @@ def list_jobs(
         openable_only=openable_only,
         verified_only=verified_only,
     )
+    # Build from loaded columns only — never touch deferred JD blobs (that would
+    # lazy-load them and undo the egress savings).
+    return [JobOut.model_validate(job_service.job_to_list_dict(j)) for j in jobs]
 
 
 @router.get("/meta/india-cities")

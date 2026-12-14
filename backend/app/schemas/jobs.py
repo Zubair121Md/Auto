@@ -43,7 +43,7 @@ class JobOut(BaseModel):
     salary_unit: Optional[str] = None
     lpa_min: Optional[float] = None
     lpa_max: Optional[float] = None
-    description_text: str
+    description_text: str = ""
     posted_at: Optional[datetime] = None
     first_seen_at: datetime
     last_seen_at: datetime

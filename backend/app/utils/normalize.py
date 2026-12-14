@@ -92,6 +92,9 @@ def infer_employment_type(text: str) -> str:
     return "unknown"
 
 
+DESC_MAX_CHARS = 8000
+
+
 def strip_html(text: str) -> str:
     cleaned = re.sub(r"<[^>]+>", " ", text or "")
     return re.sub(r"\s+", " ", cleaned).strip()
@@ -101,7 +104,7 @@ def normalize_job(raw: dict[str, Any]) -> dict[str, Any]:
     title = (raw.get("job_title") or "").strip()
     company = (raw.get("company_name") or "").strip()
     location = (raw.get("location") or "").strip()
-    description = strip_html(raw.get("description_text") or "")
+    description = strip_html(raw.get("description_text") or "")[:DESC_MAX_CHARS]
     url = canonicalize_url(raw.get("canonical_url") or "")
     try:
         lpa = extract_lpa_from_text(

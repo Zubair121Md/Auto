@@ -1,14 +1,48 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.database.session import get_db
 from app.models.job import Job
 from app.schemas.jobs import JobOut
 from app.schemas.portal import EmployerBoardOut, EmployerCrawlRequest, PortalDecisionRequest
-from app.services import employer_catalog, employer_discovery
+from app.services import employer_catalog, employer_discovery, job_service
 from app.services.quality_control import publish_job, reject_job
+
+_LIST_LOAD = load_only(
+    Job.id,
+    Job.source_name,
+    Job.source_job_id,
+    Job.canonical_url,
+    Job.company_name,
+    Job.job_title,
+    Job.location,
+    Job.work_mode,
+    Job.employment_type,
+    Job.experience_min,
+    Job.experience_max,
+    Job.salary_min,
+    Job.salary_max,
+    Job.salary_currency,
+    Job.salary_unit,
+    Job.lpa_min,
+    Job.lpa_max,
+    Job.posted_at,
+    Job.first_seen_at,
+    Job.last_seen_at,
+    Job.status,
+    Job.user_state,
+    Job.matched_role_slug,
+    Job.matched_role_name,
+    Job.matched_resume_id,
+    Job.lpa_fit_status,
+    Job.match_score,
+    Job.portal_status,
+    Job.qc_json,
+    Job.employer_board_id,
+    Job.published_at,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["portal"])
 
@@ -64,23 +98,32 @@ def portal_listings(
     status: str = Query(default="published"),
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
-) -> list:
-    q = db.query(Job).filter(Job.portal_status == status)
-    return q.order_by(Job.published_at.desc().nullslast(), Job.match_score.desc().nullslast()).limit(limit).all()
+) -> list[JobOut]:
+    rows = (
+        db.query(Job)
+        .options(_LIST_LOAD)
+        .filter(Job.portal_status == status)
+        .order_by(Job.published_at.desc().nullslast(), Job.match_score.desc().nullslast())
+        .limit(limit)
+        .all()
+    )
+    return [JobOut.model_validate(job_service.job_to_list_dict(j)) for j in rows]
 
 
 @router.get("/portal/queue", response_model=list[JobOut])
 def portal_queue(
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
-) -> list:
-    return (
+) -> list[JobOut]:
+    rows = (
         db.query(Job)
+        .options(_LIST_LOAD)
         .filter(Job.portal_status.in_(["pending_approval", "qc_pending"]))
         .order_by(Job.match_score.desc().nullslast(), Job.first_seen_at.desc())
         .limit(limit)
         .all()
     )
+    return [JobOut.model_validate(job_service.job_to_list_dict(j)) for j in rows]
 
 
 @router.post("/portal/listings/{job_id}/publish", response_model=JobOut)
