@@ -62,7 +62,7 @@ async def crawl_employer_batch(
 
     for board in boards:
         try:
-            records = await _fetch_board(board, query=query, limit=40)
+            records = await _fetch_board(board, query=query, limit=80)
             # India-only ingest (no Remote-US / bare worldwide remote)
             india_records = [
                 r
@@ -84,7 +84,7 @@ async def crawl_employer_batch(
             board_created = 0
             board_updated = 0
             inactive_skipped = 0
-            for raw in records[:20]:
+            for raw in records[:50]:
                 raw["company_name"] = raw.get("company_name") or board.company_name
                 # Ensure absolute listing URL
                 url = str(raw.get("canonical_url") or "").strip()
@@ -153,7 +153,7 @@ async def crawl_employer_batch(
         from app.services import agent_service
 
         verify_tasks = agent_service.create_verify_tasks(
-            db, limit=min(40, max(created + updated, 15))
+            db, limit=min(120, max(created + updated, 40))
         )
         verify_queued = len(verify_tasks)
     except Exception:  # noqa: BLE001

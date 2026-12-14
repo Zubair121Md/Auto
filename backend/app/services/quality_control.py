@@ -94,6 +94,11 @@ def apply_qc_to_job(
             report["issues"] = list(report.get("issues") or []) + ["inactive_posting"]
             report["portal_status"] = "expired"
             report["passed"] = False
+        elif active_check.get("active") is True:
+            # HTTP-alive listings can appear in Open immediately (0–2 YOE already gated at crawl)
+            report["listing_verified"] = True
+            report["listing_verified_via"] = "http"
+            report["listing_verified_at"] = datetime.now(timezone.utc).isoformat()
     if check_duplicates:
         dups = find_duplicate_ids(db, job)
         if dups:
@@ -102,7 +107,8 @@ def apply_qc_to_job(
             # Keep first-seen as published candidate; mark this as qc note only
             if job.portal_status == "discovered":
                 report["passed"] = report.get("passed", True)
-    job.qc_json = report
+    # Merge so HTTP/Playwright verify flags accumulate
+    job.qc_json = {**(job.qc_json or {}), **report}
     if job.portal_status in {"discovered", "qc_pending", "qc_failed"}:
         job.portal_status = report["portal_status"]
     if report["portal_status"] == "expired":

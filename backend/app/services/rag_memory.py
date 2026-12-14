@@ -632,7 +632,9 @@ def build_apply_packet(db: Session, application_id: UUID) -> dict[str, Any]:
             "linkedin_url": (profile.preferences_json or {}).get("linkedin_url", ""),
             "github_url": (profile.preferences_json or {}).get("github_url", ""),
             "expected_lpa": (profile.preferences_json or {}).get("expected_lpa"),
-            "notice_period": (profile.preferences_json or {}).get("notice_period", ""),
+            "notice_period": (profile.preferences_json or {}).get("notice_period", "")
+            or "Immediate / 0 weeks",
+            "education": list(profile.education_json or []),
             "experiences": [
                 {
                     "organization": e.organization,

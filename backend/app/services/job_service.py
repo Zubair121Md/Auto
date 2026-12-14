@@ -293,25 +293,68 @@ async def discover_all(db: Session, payload: dict[str, Any] | None = None) -> di
         }
 
     verify_queued = 0
-    try:
-        from app.services import agent_service
+    from app.services import agent_service
 
+    try:
         verify_queued = len(
-            agent_service.create_verify_tasks(db, limit=min(40, max(created + updated, 20)))
+            agent_service.create_verify_tasks(db, limit=min(150, max(created + updated, 60)))
         )
     except Exception:  # noqa: BLE001
         verify_queued = 0
 
+    # Top up Open pipeline toward target (~150) via employer boards when short
+    crawl_extra: dict[str, Any] = {}
+    try:
+        target = int(settings.target_open_jobs or 150)
+        open_now = len(
+            list_jobs(
+                db,
+                cities="hyderabad,bangalore",
+                india_only=True,
+                unapplied_only=True,
+                verified_only=True,
+            )
+        )
+        if open_now < target:
+            need = target - open_now
+            from app.services import employer_discovery as _ed
+
+            crawl_extra = await _ed.crawl_employer_batch(
+                db,
+                batch_size=min(80, max(25, need // 2)),
+                query=str(payload.get("query") or settings.scheduler_default_query),
+            )
+            try:
+                verify_queued += len(
+                    agent_service.create_verify_tasks(db, limit=min(150, need + 40))
+                )
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception as exc:  # noqa: BLE001
+        crawl_extra = {"error": str(exc)[:200]}
+
     return {
-        "created": created,
-        "updated": updated,
+        "created": created + int(crawl_extra.get("created") or 0),
+        "updated": updated + int(crawl_extra.get("updated") or 0),
         "jobs": jobs,
         "per_source": per_source,
         "errors": errors,
         "verify_tasks_queued": verify_queued,
+        "employer_crawl": {
+            "boards": crawl_extra.get("boards_crawled"),
+            "created": crawl_extra.get("created"),
+            "updated": crawl_extra.get("updated"),
+        }
+        if crawl_extra
+        else None,
         "message": (
             f"Discovery finished across {len(sources)} sources"
             + (f"; queued {verify_queued} India posting checks" if verify_queued else "")
+            + (
+                f"; employer boards +{crawl_extra.get('created') or 0}"
+                if crawl_extra.get("created") is not None
+                else ""
+            )
         ),
     }
 

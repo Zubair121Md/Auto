@@ -128,7 +128,7 @@ async function clickNext(page: Page): Promise<boolean> {
     page.waitForLoadState("domcontentloaded", { timeout: 12_000 }).catch(() => undefined),
     next.click({ timeout: 8_000 }),
   ]);
-  if (!page.isClosed()) await page.waitForTimeout(1200).catch(() => undefined);
+  if (!page.isClosed()) await page.waitForTimeout(400).catch(() => undefined);
   return true;
 }
 
@@ -176,7 +176,13 @@ async function tryUploadResume(page: Page, packet: ApplyPacket): Promise<string[
       await inputs.nth(i).setInputFiles(filePath);
       filled.push(`resume:${path.basename(filePath)}`);
       console.log(`[wizard] Uploaded resume → ${path.basename(filePath)}`);
-      await page.waitForTimeout(600).catch(() => undefined);
+      // Greenhouse validates after async upload UI updates
+      await page.waitForTimeout(1200).catch(() => undefined);
+      await page
+        .locator("text=/Zubair|Resume|CV|pdf/i")
+        .first()
+        .waitFor({ timeout: 5_000 })
+        .catch(() => undefined);
       break;
     } catch {
       /* try next */
@@ -270,7 +276,7 @@ async function runSteps(
       await active
         .locator("input:visible, textarea:visible, select:visible")
         .first()
-        .waitFor({ timeout: 10_000 })
+        .waitFor({ timeout: 4_000 })
         .catch(() => undefined);
       continue;
     }

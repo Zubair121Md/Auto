@@ -2,13 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
-  createAssistTask,
   fetchJob,
   markJobApplied,
   openFmAssist,
-  prepareApplication,
   prepareManualEntry,
   setFmJobContext,
+  startAssistApply,
   updateJobState,
 } from '../lib/api'
 
@@ -45,10 +44,7 @@ export function JobDetailPage() {
   })
 
   const assistMutation = useMutation({
-    mutationFn: async () => {
-      const app = await prepareApplication(jobId!)
-      return createAssistTask(app.id)
-    },
+    mutationFn: async () => startAssistApply(jobId!),
     onSuccess: refresh,
   })
 

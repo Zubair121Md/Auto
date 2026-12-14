@@ -129,9 +129,9 @@ def create_task(payload: CreateAssistTaskRequest, db: Session = Depends(get_db))
 
 
 @router.post("/tasks/verify-batch", response_model=list[AgentTaskOut])
-def verify_batch(limit: int = 40, db: Session = Depends(get_db)):
-    """Auto-queue India posting checks (also runs after crawl/discover)."""
-    return agent_service.create_verify_tasks(db, limit=limit)
+def verify_batch(limit: int = 100, db: Session = Depends(get_db)):
+    """Auto-queue India posting checks (also runs after crawl/discover). Cap 150."""
+    return agent_service.create_verify_tasks(db, limit=min(150, max(1, limit)))
 
 
 @router.post("/tasks/pilot", response_model=AgentTaskOut)

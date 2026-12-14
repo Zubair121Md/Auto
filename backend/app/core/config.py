@@ -59,10 +59,12 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     scheduler_interval_minutes: int = 60
     scheduler_default_query: str = "analyst OR business analyst OR data analyst OR python"
-    scheduler_search_limit: int = 20
+    scheduler_search_limit: int = 80
     scheduler_sources: str = "remotive,arbeitnow,greenhouse,lever,adzuna"
     # Prefer India-focused locations when scoring / filtering discovery
     preferred_market: str = "India"
+    # Keep ~this many Open (verified, 0–2 YOE, Hyd/BLR) roles; refill after apply
+    target_open_jobs: int = 150
 
     adzuna_app_id: str = ""
     adzuna_app_key: str = ""

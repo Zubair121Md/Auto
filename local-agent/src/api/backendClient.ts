@@ -38,6 +38,20 @@ export type ApplyPacket = {
     github_url?: string;
     notice_period?: string;
     expected_lpa?: number | string;
+    education?: Array<{
+      degree?: string;
+      institution?: string;
+      school?: string;
+      discipline?: string;
+      start_year?: number | string;
+      end_year?: number | string;
+      start_month?: number | string;
+      end_month?: number | string;
+      cgpa?: string;
+      gpa?: string;
+    }>;
+    experiences?: Array<Record<string, unknown>>;
+    skills?: string[];
   };
   resume?: { label?: string; storage_path?: string | null };
   saved_answers: { question: string; answer: string }[];
@@ -66,11 +80,19 @@ export type AgentTask = {
 export const api = {
   packet: (applicationId: string) =>
     json<ApplyPacket>(`/api/v1/agent/packet/${applicationId}`),
-  suggest: (question: string, jobContext = "") =>
-    json<SuggestResult>("/api/v1/agent/answers/suggest", {
-      method: "POST",
-      body: JSON.stringify({ question, job_context: jobContext }),
-    }),
+  suggest: async (question: string, jobContext = "", timeoutMs = 8_000) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await json<SuggestResult>("/api/v1/agent/answers/suggest", {
+        method: "POST",
+        body: JSON.stringify({ question, job_context: jobContext }),
+        signal: ctrl.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  },
   saveAnswer: (question: string, answer: string, applicationId?: string) =>
     json("/api/v1/agent/answers", {
       method: "POST",

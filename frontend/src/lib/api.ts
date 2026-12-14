@@ -191,12 +191,71 @@ export async function discoverJobs(payload: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         source: 'all',
-        query: payload.query ?? 'python OR analyst OR developer OR business',
-        limit: payload.limit ?? 20,
+        query:
+          payload.query ??
+          'analyst OR business analyst OR data analyst OR python OR developer OR software OR intern OR graduate OR junior',
+        limit: payload.limit ?? 100,
         sources: payload.sources ?? '',
       }),
     }),
   )
+}
+
+/** Crawl Greenhouse/Lever/Ashby employer boards (Hyd/BLR · 0–2 YOE). */
+export async function crawlEmployers(payload: {
+  batch_size?: number
+  max_boards?: number
+  continuous?: boolean
+} = {}): Promise<{
+  boards_crawled?: number
+  created?: number
+  updated?: number
+  verify_tasks_queued?: number
+  message?: string
+}> {
+  return json(
+    await apiFetch('/api/v1/employers/crawl', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        continuous: payload.continuous ?? true,
+        batch_size: payload.batch_size ?? 60,
+        max_boards: payload.max_boards ?? 200,
+        query:
+          'analyst OR business analyst OR data analyst OR python OR developer OR junior OR intern',
+      }),
+    }),
+  )
+}
+
+export async function queueIndiaVerifies(limit = 100): Promise<unknown> {
+  return json(
+    await apiFetch(`/api/v1/agent/tasks/verify-batch?limit=${limit}`, {
+      method: 'POST',
+    }),
+  )
+}
+
+/** Discover + crawl + verify toward ~150 Open jobs. */
+export async function refillOpenPipeline(): Promise<{
+  discover: JobSearchResult
+  crawl?: Awaited<ReturnType<typeof crawlEmployers>>
+  verify?: unknown
+}> {
+  const discover = await discoverJobs({ limit: 100 })
+  let crawl: Awaited<ReturnType<typeof crawlEmployers>> | undefined
+  try {
+    crawl = await crawlEmployers({ continuous: true, max_boards: 120, batch_size: 40 })
+  } catch {
+    crawl = undefined
+  }
+  let verify: unknown
+  try {
+    verify = await queueIndiaVerifies(120)
+  } catch {
+    verify = undefined
+  }
+  return { discover, crawl, verify }
 }
 
 export async function fetchJobStats(): Promise<{
@@ -493,6 +552,56 @@ export async function createAssistTask(applicationId: string): Promise<AgentTask
       body: JSON.stringify({ application_id: applicationId }),
     }),
   )
+}
+
+/** Ping local Mac worker so Chrome opens immediately (no poll wait). */
+export async function wakeLocalAssist(task?: {
+  id?: string
+  application_id?: string
+}): Promise<{ ok: boolean; woken?: boolean; error?: string }> {
+  try {
+    const ctrl = new AbortController()
+    const t = setTimeout(() => ctrl.abort(), 2500)
+    const res = await fetch('http://127.0.0.1:8787/assist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        task_id: task?.id,
+        application_id: task?.application_id,
+      }),
+      signal: ctrl.signal,
+    })
+    clearTimeout(t)
+    if (!res.ok) return { ok: false, error: `wake ${res.status}` }
+    return (await res.json()) as { ok: boolean; woken?: boolean }
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Local worker not reachable on :8787 — start Local agent',
+    }
+  }
+}
+
+/** Queue assist on Render + wake Mac Chrome in one shot. */
+export async function startAssistApply(jobId: string): Promise<{
+  task: AgentTask
+  woken: boolean
+  wakeError?: string
+}> {
+  const app = await prepareApplication(jobId)
+  const task = await createAssistTask(app.id)
+  const wake = await wakeLocalAssist({
+    id: task.id,
+    application_id: app.id,
+  })
+  return {
+    task,
+    woken: Boolean(wake.ok && wake.woken),
+    wakeError: wake.ok ? undefined : wake.error,
+  }
 }
 
 export async function fetchAnswerMemory(): Promise<AnswerMemory[]> {

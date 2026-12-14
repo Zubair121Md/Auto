@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "ApplyPilot FM Assist",
+  "version": "0.2.0",
+  "description": "Fast chat + autofill on Greenhouse and other ATS tabs (incl. iframes).",
+  "permissions": ["storage", "activeTab", "scripting", "tabs", "webNavigation"],
+  "host_permissions": [
+    "http://127.0.0.1:8787/*",
+    "http://127.0.0.1:8000/*",
+    "https://auto-6myx.onrender.com/*",
+    "https://*/*",
+    "http://*/*"
+  ],
+  "action": {
+    "default_title": "ApplyPilot FM Assist",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*",
+        "http://*/*"
+      ],
+      "js": ["autofill.js", "content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": [
+        "*://boards.greenhouse.io/*",
+        "*://job-boards.greenhouse.io/*",
+        "*://*.greenhouse.io/*",
+        "*://boards.eu.greenhouse.io/*"
+      ],
+      "js": ["autofill.js", "content.js"],
+      "css": ["content.css"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

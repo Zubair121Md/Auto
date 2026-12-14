@@ -1,5 +1,6 @@
 import type { ApplyPacket } from "../api/backendClient.js";
 import type { DetectedField } from "./fieldDetector.js";
+import { heuristicAnswer } from "./smartAnswers.js";
 
 export type MappedValue = {
   field: DetectedField;
@@ -8,6 +9,10 @@ export type MappedValue = {
 };
 
 type Rule = { key: string; patterns: RegExp[]; from: (p: ApplyPacket) => string };
+
+function edu(p: ApplyPacket) {
+  return (p.candidate.education && p.candidate.education[0]) || null;
+}
 
 const RULES: Rule[] = [
   {
@@ -45,8 +50,8 @@ const RULES: Rule[] = [
   },
   {
     key: "city",
-    patterns: [/\bcity\b/, /\blocation\b/, /\bcurrent[\s_-]*city\b/],
-    from: (p) => p.candidate.city || "",
+    patterns: [/\bcity\b/, /location\s*\(city\)/, /\bcurrent[\s_-]*city\b/, /\bcurrent[\s_-]*location\b/],
+    from: (p) => p.candidate.city || "Bengaluru",
   },
   {
     key: "linkedin",
@@ -55,24 +60,76 @@ const RULES: Rule[] = [
   },
   {
     key: "github",
-    patterns: [/github/, /portfolio/, /\bwebsite\b/, /\burl\b/],
+    patterns: [/github/, /portfolio/, /\bwebsite\b/],
     from: (p) => p.candidate.github_url || "",
   },
   {
     key: "summary",
-    patterns: [/cover[\s_-]*letter/, /\bsummary\b/, /about[\s_-]*you/, /why.*interested/],
+    patterns: [/cover[\s_-]*letter/, /\bsummary\b/, /about[\s_-]*you/],
     from: (p) => p.candidate.summary || "",
   },
   {
+    key: "school",
+    patterns: [/\bschool\b/, /\buniversity\b/, /\binstitution\b/, /\bcollege\b/],
+    from: (p) => edu(p)?.institution || edu(p)?.school || "VIT Chennai",
+  },
+  {
+    key: "degree",
+    patterns: [/\bdegree\b/],
+    from: (p) => edu(p)?.degree || "Integrated M.Tech",
+  },
+  {
+    key: "discipline",
+    patterns: [/\bdiscipline\b/, /field of study/, /\bmajor\b/],
+    from: (p) => edu(p)?.discipline || "Computer Science",
+  },
+  {
+    key: "gpa",
+    patterns: [/\bgpa\b/, /grade point/, /\bcgpa\b/],
+    from: (p) => edu(p)?.cgpa || edu(p)?.gpa || "7.78/10",
+  },
+  {
+    key: "years_exp",
+    patterns: [/years? (of )?experience/, /experience in related/],
+    from: () => "0-1",
+  },
+  {
     key: "notice",
-    patterns: [/notice[\s_-]*period/, /availability/, /when.*start/],
-    from: (p) => p.candidate.notice_period || "",
+    patterns: [/notice[\s_-]*period/, /non[- ]compete/, /availability/],
+    from: (p) => p.candidate.notice_period || "Immediate / 0 weeks",
+  },
+  {
+    key: "start_date",
+    patterns: [/target start/, /earliest (start|available)/, /when can you (start|join)/],
+    from: () => "Immediate / ASAP",
   },
   {
     key: "expected_lpa",
-    patterns: [/(expected|desired).*(?:ctc|salary|lpa|pay|compensation)/],
+    patterns: [/(expected|desired|compensation).*(?:ctc|salary|lpa|pay|bonus)/],
     from: (p) =>
-      p.candidate.expected_lpa != null ? String(p.candidate.expected_lpa) : "",
+      p.candidate.expected_lpa != null
+        ? `${p.candidate.expected_lpa} LPA base (flexible)`
+        : "Open / market-aligned for Bangalore",
+  },
+  {
+    key: "office",
+    patterns: [/preferred.*(office|location)/, /squarepoint office/],
+    from: () => "Bangalore",
+  },
+  {
+    key: "region",
+    patterns: [/region you are currently/, /currently located in/],
+    from: () => "Asia",
+  },
+  {
+    key: "sponsorship",
+    patterns: [/work sponsorship/, /require sponsorship/, /visa sponsorship/],
+    from: () => "No",
+  },
+  {
+    key: "hear_about",
+    patterns: [/how did you hear/, /where did you hear/],
+    from: () => "LinkedIn",
   },
 ];
 
@@ -99,16 +156,18 @@ export function mapFieldsToValues(
 
   for (const field of fields) {
     const isCountrySelect = field.tag === "select" && /country/i.test(`${field.label} ${field.name}`);
-    if (field.value?.trim() && !isCountrySelect) continue; // don't overwrite user/site values
-    if (field.type === "file" || field.type === "checkbox" || field.type === "radio") continue;
+    if (field.value?.trim() && !isCountrySelect) continue;
+    if (field.type === "file") continue;
+    // checkboxes/radios handled in fill layer via heuristics
 
     const text = blob(field);
+    let matched = false;
     for (const rule of RULES) {
       if (usedKeys.has(rule.key) && rule.key !== "summary") continue;
-      // "Company name" or "Are you willing to relocate?" must not get your name/city
       if (
         /name|city/.test(rule.key) &&
-        /company|employer|school|university|reference|\?/.test(field.label.toLowerCase())
+        /company|employer|school|university|reference|\?/.test(field.label.toLowerCase()) &&
+        rule.key !== "school"
       ) {
         continue;
       }
@@ -117,7 +176,17 @@ export function mapFieldsToValues(
       if (!value) continue;
       out.push({ field, key: rule.key, value });
       usedKeys.add(rule.key);
+      matched = true;
       break;
+    }
+
+    if (!matched) {
+      const h = heuristicAnswer(`${field.label} ${field.name} ${field.placeholder}`, packet);
+      if (h && h !== "__CHECK__") {
+        out.push({ field, key: `heuristic:${field.label.slice(0, 40)}`, value: h });
+      } else if (h === "__CHECK__") {
+        out.push({ field, key: "privacy_check", value: "__CHECK__" });
+      }
     }
   }
   return out;

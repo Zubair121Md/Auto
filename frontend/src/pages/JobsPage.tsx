@@ -2,14 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  createAssistTask,
-  discoverJobs,
   fetchJobs,
   markJobApplied,
   openFmAssist,
-  prepareApplication,
   prepareManualEntry,
+  refillOpenPipeline,
   setFmJobContext,
+  startAssistApply,
   updateJobState,
 } from '../lib/api'
 import { openExternalListing } from '../lib/urls'
@@ -86,13 +85,14 @@ export function JobsPage() {
   }
 
   const discoverMutation = useMutation({
-    mutationFn: () =>
-      discoverJobs({
-        query: 'analyst OR business analyst OR data analyst OR python',
-        limit: 50,
-      }),
+    mutationFn: () => refillOpenPipeline(),
     onSuccess: async (result) => {
-      setMessage(`Found +${result.created} new · ${result.updated} updated`)
+      const d = result.discover
+      const c = result.crawl
+      setMessage(
+        `Pipeline refill: +${d.created} discover · boards +${c?.created ?? 0} · ` +
+          `verify queued · aiming ~150 Open (0–2 YOE Hyd/BLR)`,
+      )
       await refresh()
     },
     onError: (err: Error) => setMessage(err.message),
@@ -120,8 +120,15 @@ export function JobsPage() {
       setMessage(`Could not update tick: ${err.message}`)
     },
     onSuccess: async (_d, vars) => {
-      setMessage(vars.applied ? 'Ticked — Applied' : 'Unticked — back to Open')
+      setMessage(vars.applied ? 'Ticked — Applied. Refilling Open…' : 'Unticked — back to Open')
       await refresh()
+      if (vars.applied) {
+        // Top Open back toward ~150 in the background
+        void import('../lib/api')
+          .then(({ refillOpenPipeline }) => refillOpenPipeline())
+          .then(() => refresh())
+          .catch(() => undefined)
+      }
     },
   })
 
@@ -148,12 +155,15 @@ export function JobsPage() {
   const assistMutation = useMutation({
     mutationFn: async (jobId: string) => {
       setBusyId(jobId)
-      const app = await prepareApplication(jobId)
-      return createAssistTask(app.id)
+      return startAssistApply(jobId)
     },
-    onSuccess: async () => {
+    onSuccess: async (res) => {
       setBusyId(null)
-      setMessage('Chrome will open on your Mac — fill stops before Submit. Tick ✓ when you applied.')
+      setMessage(
+        res.woken
+          ? 'Chrome opening now — Submit there, then tick ✓ Applied once.'
+          : `Task queued but Mac wake failed (${res.wakeError || 'worker offline'}). Open Local agent / restart worker, then Help fill again.`,
+      )
       await refresh()
     },
     onError: (err: Error) => {
@@ -205,7 +215,7 @@ export function JobsPage() {
           disabled={discoverMutation.isPending}
           onClick={() => discoverMutation.mutate()}
         >
-          {discoverMutation.isPending ? 'Finding…' : 'Find more jobs'}
+          {discoverMutation.isPending ? 'Crawling…' : 'Find more jobs (~150)'}
         </button>
       </div>
 

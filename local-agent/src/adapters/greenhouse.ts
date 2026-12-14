@@ -15,7 +15,7 @@ export const greenhouseAdapter: AtsAdapter = {
       const base = page.url().split("#")[0];
       if (/greenhouse|grnh\.se/i.test(base)) {
         await page.goto(`${base}#app`, { waitUntil: "domcontentloaded" }).catch(() => undefined);
-        await page.waitForTimeout(1000);
+        await page.waitForTimeout(400);
         if (!(await pageLooksLikeApplyForm(page))) {
           result = await openApplyFormAndWait(page);
         }

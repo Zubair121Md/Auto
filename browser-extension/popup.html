@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>ApplyPilot FM Assist</title>
+    <style>
+      body {
+        margin: 0;
+        font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif;
+        width: 300px;
+        padding: 12px;
+        color: #111;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 14px;
+      }
+      label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 8px 0;
+      }
+      input[type="text"] {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+      }
+      .hint {
+        color: #64748b;
+        font-size: 11px;
+        margin-top: 8px;
+      }
+      button {
+        margin-top: 8px;
+        width: 100%;
+        border: 0;
+        border-radius: 8px;
+        padding: 8px;
+        background: #0f766e;
+        color: #fff;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: #fff;
+        color: #0f766e;
+        border: 1px solid #0f766e;
+      }
+      #status {
+        font-size: 11px;
+        color: #0f766e;
+        min-height: 1.2em;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>ApplyPilot FM Assist</h1>
+    <label>
+      <input type="checkbox" id="alwaysOn" />
+      Always on (every tab + Greenhouse iframes)
+    </label>
+    <label>
+      <input type="checkbox" id="autoFillOnAts" />
+      Autofill when ATS form opens
+    </label>
+    <label for="apiBase">API base</label>
+    <input type="text" id="apiBase" placeholder="https://auto-6myx.onrender.com" />
+    <button type="button" id="save">Save</button>
+    <button type="button" class="secondary" id="sync">Sync profile from API</button>
+    <button type="button" class="secondary" id="reinject">Force inject this tab</button>
+    <p id="status"></p>
+    <p class="hint">
+      After updating: chrome://extensions → Reload this extension, then refresh the Greenhouse
+      page. Look for teal <strong>FM</strong> (also inside the form iframe). Tap Autofill for
+      name/email/education/selects in under a second.
+    </p>
+    <script src="popup.js"></script>
+  </body>
+</html>

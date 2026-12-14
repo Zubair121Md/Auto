@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
@@ -25,12 +26,29 @@ function clearProfileLocks(profilePath: string): void {
   }
 }
 
+/** Bring the assist browser to the front on macOS. */
+export function focusAssistBrowser(): void {
+  if (process.platform !== "darwin") return;
+  const apps = ["Google Chrome", "Google Chrome for Testing", "Chromium"];
+  for (const app of apps) {
+    execFile(
+      "osascript",
+      ["-e", `tell application "${app}" to activate`],
+      () => undefined
+    );
+  }
+}
+
 /**
- * Headed Chromium for assist only (when you queue Assist).
+ * Headed Chrome for assist only (when you queue Assist).
+ * Prefers installed Google Chrome so it is obvious in the Dock.
  */
 export async function launchBrowser(opts: LaunchOpts = {}): Promise<LaunchedBrowser> {
   const headless = opts.headless === true;
   const usePersistent = process.env.USE_PERSISTENT_PROFILE === "true";
+  const channel =
+    process.env.PLAYWRIGHT_CHANNEL ||
+    (process.platform === "darwin" ? "chrome" : undefined);
 
   if (usePersistent) {
     const profilePath = path.resolve(
@@ -41,29 +59,42 @@ export async function launchBrowser(opts: LaunchOpts = {}): Promise<LaunchedBrow
     try {
       const context = await chromium.launchPersistentContext(profilePath, {
         headless,
+        channel: channel as "chrome" | undefined,
         viewport: { width: 1440, height: 900 },
         acceptDownloads: true,
         args: ["--disable-blink-features=AutomationControlled"],
       });
       const page = context.pages()[0] ?? (await context.newPage());
+      focusAssistBrowser();
       return { context, page, profilePath };
     } catch (err) {
       console.warn(
-        "[browser] Persistent profile busy — falling back to fresh Chromium:",
+        "[browser] Persistent/Chrome channel failed — falling back:",
         String(err).slice(0, 160)
       );
     }
   }
 
-  const browser = await chromium.launch({
-    headless,
-    args: ["--disable-blink-features=AutomationControlled"],
-  });
+  let browser: Browser;
+  try {
+    browser = await chromium.launch({
+      headless,
+      channel: channel as "chrome" | undefined,
+      args: ["--disable-blink-features=AutomationControlled"],
+    });
+  } catch (err) {
+    console.warn("[browser] channel=chrome failed, using bundled Chromium:", String(err).slice(0, 120));
+    browser = await chromium.launch({
+      headless,
+      args: ["--disable-blink-features=AutomationControlled"],
+    });
+  }
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     acceptDownloads: true,
   });
   const page = await context.newPage();
+  focusAssistBrowser();
   return { context, page, profilePath: "(ephemeral-assist)", browser };
 }
 
@@ -114,6 +145,7 @@ export async function openUrl(page: Page, url: string): Promise<void> {
   console.log(`[browser] Navigating → ${target}`);
   const resp = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 45_000 });
   console.log(`[browser] Loaded ${page.url()} status=${resp?.status() ?? "?"}`);
+  focusAssistBrowser();
   if (page.url().startsWith("about:")) {
     throw new Error(`Navigation stayed on about:blank for ${target}`);
   }
