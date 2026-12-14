@@ -74,34 +74,38 @@ async function processVerify(task: AgentTask) {
 async function processAssist(task: AgentTask) {
   await withAssistLock(async () => {
     assistBusy = true;
-    const packet = task.payload_json;
-    const rawUrl =
-      packet.job?.canonical_url ||
-      packet.canonical_url ||
-      (packet as { open_form_url?: string }).open_form_url ||
-      "";
-    const url = normalizeJobUrl(rawUrl);
-    if (!url) {
-      await api.updateTask(task.id, {
-        status: "failed",
-        error: `missing/invalid url: ${rawUrl || "(empty)"}`,
-      });
-      assistBusy = false;
-      return;
-    }
-    console.log(
-      `\n[assist] ${packet.job?.title || packet.job_title} @ ${packet.job?.company || packet.company_name}`
-    );
-    console.log(`[assist] URL: ${url}`);
-    await api.updateTask(task.id, { status: "running" });
-    await api.heartbeat(workerId, "busy", { task_id: task.id, task_type: "assist_apply" });
-
-    const adapter = getAdapter(url);
-    console.log(`ATS adapter: ${adapter.kind}`);
-
-    const launched = await launchBrowser({ headless: false });
-    const { context, page, browser } = launched;
+    let context: Awaited<ReturnType<typeof launchBrowser>>["context"] | undefined;
+    let browser: Awaited<ReturnType<typeof launchBrowser>>["browser"];
     try {
+      const packet = task.payload_json;
+      const rawUrl =
+        packet.job?.canonical_url ||
+        packet.canonical_url ||
+        (packet as { open_form_url?: string }).open_form_url ||
+        "";
+      const url = normalizeJobUrl(rawUrl);
+      if (!url) {
+        await api.updateTask(task.id, {
+          status: "failed",
+          error: `missing/invalid url: ${rawUrl || "(empty)"}`,
+        }).catch(() => undefined);
+        return;
+      }
+      console.log(
+        `\n[assist] ${packet.job?.title || packet.job_title} @ ${packet.job?.company || packet.company_name}`
+      );
+      console.log(`[assist] URL: ${url}`);
+      await api.updateTask(task.id, { status: "running" });
+      await api.heartbeat(workerId, "busy", { task_id: task.id, task_type: "assist_apply" });
+
+      const adapter = getAdapter(url);
+      console.log(`ATS adapter: ${adapter.kind}`);
+
+      const launched = await launchBrowser({ headless: false });
+      context = launched.context;
+      browser = launched.browser;
+      const { page } = launched;
+
       await openUrl(page, url);
       const wizard = await runApplyWizard(page, packet as never, adapter);
 
@@ -146,18 +150,18 @@ async function processAssist(task: AgentTask) {
 
       await new Promise<void>((resolve) => {
         const done = () => resolve();
-        context.on("close", done);
+        context!.on("close", done);
         browser?.on("disconnected", done);
       });
-      await api.updateTask(task.id, { status: "done" });
+      await api.updateTask(task.id, { status: "done" }).catch(() => undefined);
     } catch (err) {
-      console.error(err);
-      await api.updateTask(task.id, { status: "failed", error: String(err) });
-      await context.close().catch(() => undefined);
+      console.error("[assist] error (continuing):", err);
+      await api.updateTask(task.id, { status: "failed", error: String(err) }).catch(() => undefined);
+      await context?.close().catch(() => undefined);
       await browser?.close().catch(() => undefined);
     } finally {
       assistBusy = false;
-      await api.heartbeat(workerId, "online", {});
+      await api.heartbeat(workerId, "online", {}).catch(() => undefined);
     }
   });
 }
