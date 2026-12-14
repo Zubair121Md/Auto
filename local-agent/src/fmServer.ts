@@ -20,6 +20,15 @@ export function startFmServer(): http.Server {
       return;
     }
 
+    // A restarted worker takes the port over from a stale one. The custom header is not
+    // CORS-allowed, so web pages cannot trigger this.
+    if (req.method === "POST" && req.url === "/shutdown" && req.headers["x-applypilot-takeover"] === "1") {
+      res.writeHead(200).end();
+      console.log("[fm] newer worker took over — exiting");
+      setTimeout(() => process.exit(0), 50);
+      return;
+    }
+
     if (req.method === "GET" && (req.url === "/" || req.url === "/health")) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
@@ -93,7 +102,18 @@ export function startFmServer(): http.Server {
       `[fm] Local FM+wake on http://127.0.0.1:${PORT} (Apple FM=${process.env.APPLE_FM === "true"})`
     );
   });
-  server.on("error", (err) => {
+  let tookOver = false;
+  server.on("error", async (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRINUSE" && !tookOver) {
+      tookOver = true;
+      await fetch(`http://127.0.0.1:${PORT}/shutdown`, {
+        method: "POST",
+        headers: { "x-applypilot-takeover": "1" },
+        signal: AbortSignal.timeout(2_000),
+      }).catch(() => undefined);
+      setTimeout(() => server.listen(PORT, "127.0.0.1"), 500);
+      return;
+    }
     console.warn("[fm] server not started:", String(err).slice(0, 120));
   });
   return server;
