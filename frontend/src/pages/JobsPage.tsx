@@ -15,16 +15,9 @@ import type { Job } from '../types/jobs'
 const INDIA_CITIES = [
   { key: 'hyderabad', label: 'Hyderabad' },
   { key: 'bangalore', label: 'Bangalore' },
-  { key: 'chennai', label: 'Chennai' },
-  { key: 'mumbai', label: 'Mumbai' },
-  { key: 'pune', label: 'Pune' },
-  { key: 'delhi_ncr', label: 'Delhi / NCR' },
-  { key: 'kolkata', label: 'Kolkata' },
-  { key: 'ahmedabad', label: 'Ahmedabad' },
-  { key: 'remote_india', label: 'Remote (India)' },
 ]
 
-const ALL_CITY_KEYS = INDIA_CITIES.map((c) => c.key)
+const DEFAULT_CITIES = ['hyderabad', 'bangalore']
 
 export function JobsPage() {
   const queryClient = useQueryClient()
@@ -35,8 +28,8 @@ export function JobsPage() {
   const openableParam = searchParams.get('openable') === '1'
 
   const [q, setQ] = useState('')
-  // Empty cities = broad India/remote filter (matches dashboard Verified jobs count)
-  const [cities, setCities] = useState<string[]>(viewAll ? [] : [])
+  // Always Hyderabad + Bangalore unless view=all
+  const [cities, setCities] = useState<string[]>(viewAll ? [] : [...DEFAULT_CITIES])
   const [roleSlug, setRoleSlug] = useState('')
   const [source, setSource] = useState('')
   const [workMode, setWorkMode] = useState('')
@@ -48,7 +41,7 @@ export function JobsPage() {
   const [query, setQuery] = useState('analyst OR business analyst OR data analyst OR python')
 
   useEffect(() => {
-    if (viewAll) setCities([])
+    setCities(viewAll ? [] : [...DEFAULT_CITIES])
     if (userStateParam) setUserState(userStateParam)
     if (minScoreParam) setMinScore(minScoreParam)
     if (openableParam) setOpenableOnly(true)
@@ -57,8 +50,7 @@ export function JobsPage() {
   const filters = useMemo(
     () => ({
       q,
-      // Omit cities when empty so API uses india_only (same gate as dashboard stats)
-      cities: cities.length ? cities.join(',') : undefined,
+      cities: cities.length ? cities.join(',') : DEFAULT_CITIES.join(','),
       role_slug: roleSlug,
       source,
       work_mode: workMode,
@@ -130,15 +122,14 @@ export function JobsPage() {
     <section className="space-y-6">
       <div>
         <p className="text-sm font-semibold text-[var(--accent)]">
-          India · agent-verified active · unapplied
+          Hyderabad + Bangalore · agent-verified · unapplied
         </p>
         <h1 className="mt-1 text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
           Jobs
         </h1>
         <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-          Only listings the Local agent confirmed still active appear here. Inactive ones are
-          dropped. Submitted roles move to Applications. If this list is empty, open Local agent →
-          Queue posting checks.
+          Only Hyderabad / Bangalore (Bengaluru) roles the Local agent confirmed active. Other
+          India cities and bare “Remote – India” are excluded. Submitted roles move to Applications.
         </p>
       </div>
 
@@ -169,16 +160,9 @@ export function JobsPage() {
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => setCities(['hyderabad', 'bangalore'])}
+            onClick={() => setCities([...DEFAULT_CITIES])}
           >
-            Hyd + Bangalore
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setCities(ALL_CITY_KEYS)}
-          >
-            Select all India
+            Both cities
           </button>
         </div>
       </div>
