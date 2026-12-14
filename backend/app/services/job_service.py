@@ -498,9 +498,9 @@ def cleanup_placeholder_jobs(db: Session) -> dict[str, int]:
     return {"expired_jobs": expired, "removed_applications": int(removed_apps or 0)}
 
 
-def repair_listing_urls(db: Session) -> dict[str, int]:
+def repair_listing_urls(db: Session, *, limit: int = 80) -> dict[str, int]:
     """
-    Rewrite marketing ?gh_jid= URLs to boards.greenhouse.io and expire dead Greenhouse jobs.
+    Rewrite marketing ?gh_jid= URLs to Greenhouse embed forms and expire dead GH jobs.
     Call after crawl / when Open listing shows empty careers filters.
     """
     from app.utils.greenhouse_urls import extract_greenhouse_ids, prefer_greenhouse_job_url
@@ -508,18 +508,38 @@ def repair_listing_urls(db: Session) -> dict[str, int]:
 
     rewritten = 0
     expired = 0
-    jobs = db.query(Job).filter(Job.status != "expired").all()
-    for job in jobs:
-        meta = job.raw_source_metadata_json or {}
-        board = str(meta.get("board") or "").strip().lower()
-        url = job.canonical_url or ""
-        jid = job.source_job_id or ""
-        b2, j2 = extract_greenhouse_ids(url)
-        board = board or (b2 or "")
-        jid = jid or (j2 or "")
-        if not board and "syndigo" in (job.company_name or "").lower():
-            board = "syndigo"
-        if board and jid:
+    checked = 0
+    jobs = (
+        db.query(Job)
+        .filter(Job.status != "expired")
+        .order_by(Job.last_seen_at.desc())
+        .limit(400)
+        .all()
+    )
+    with httpx.Client(timeout=8.0) as client:
+        for job in jobs:
+            meta = job.raw_source_metadata_json or {}
+            board = str(meta.get("board") or "").strip().lower()
+            url = job.canonical_url or ""
+            jid = job.source_job_id or ""
+            b2, j2 = extract_greenhouse_ids(url)
+            board = board or (b2 or "")
+            jid = jid or (j2 or "")
+            if not board and "syndigo" in (job.company_name or "").lower():
+                board = "syndigo"
+            looks_gh = bool(
+                board
+                and jid
+                and (
+                    "greenhouse" in url
+                    or "gh_jid=" in url
+                    or "job-boards.greenhouse" in url
+                    or job.source_name == "greenhouse"
+                    or "syndigo.com" in url
+                )
+            )
+            if not looks_gh:
+                continue
             preferred = prefer_greenhouse_job_url(
                 absolute_url=url, board=board, job_id=jid
             )
@@ -527,14 +547,12 @@ def repair_listing_urls(db: Session) -> dict[str, int]:
                 job.canonical_url = preferred
                 rewritten += 1
                 url = preferred
-        # Live check via Greenhouse API when we have board+id
-        if board and jid and (
-            "greenhouse" in url or "gh_jid=" in url or job.source_name == "greenhouse"
-        ):
+            if checked >= limit:
+                continue
+            checked += 1
             try:
                 api = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{jid}"
-                with httpx.Client(timeout=12.0) as client:
-                    resp = client.get(api)
+                resp = client.get(api)
                 if resp.status_code == 404:
                     job.status = "expired"
                     prior = list((job.qc_json or {}).get("issues") or [])
@@ -549,7 +567,7 @@ def repair_listing_urls(db: Session) -> dict[str, int]:
             except Exception:  # noqa: BLE001
                 pass
     db.commit()
-    return {"rewritten": rewritten, "expired_dead": expired}
+    return {"rewritten": rewritten, "expired_dead": expired, "checked": checked}
 
 
 def list_jobs(
