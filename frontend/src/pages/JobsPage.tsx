@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
   createAssistTask,
   discoverJobs,
@@ -13,7 +12,25 @@ import {
   setFmJobContext,
   updateJobState,
 } from '../lib/api'
+import { openExternalListing } from '../lib/urls'
 import type { Job } from '../types/jobs'
+
+function linkJobContext(job: Job) {
+  setFmJobContext({
+    title: job.job_title,
+    company: job.company_name,
+    url: job.canonical_url,
+    location: job.location,
+    blurb: (job.description_text || '').slice(0, 500),
+  })
+}
+
+/** Open listing + FM assist — same path for “Open listing” and “I’ll apply myself”. */
+function openListingWithFm(job: Job) {
+  linkJobContext(job)
+  openExternalListing(job.canonical_url, job.company_name)
+  openFmAssist()
+}
 
 type ViewTab = 'open' | 'applied' | 'skipped'
 
@@ -251,36 +268,16 @@ export function JobsPage() {
             onTick={(applied) => tickMutation.mutate({ id: job.id, applied })}
             onDismiss={() => dismissMutation.mutate(job.id)}
             onAssist={() => {
-              setFmJobContext({
-                title: job.job_title,
-                company: job.company_name,
-                url: job.canonical_url,
-                location: job.location,
-                blurb: (job.description_text || '').slice(0, 500),
-              })
+              linkJobContext(job)
               assistMutation.mutate(job.id)
+              openFmAssist()
             }}
             onManual={() => {
-              setFmJobContext({
-                title: job.job_title,
-                company: job.company_name,
-                url: job.canonical_url,
-                location: job.location,
-                blurb: (job.description_text || '').slice(0, 500),
-              })
+              // Same as Open listing: real URL + FM side panel (then mark for manual)
+              openListingWithFm(job)
               manualMutation.mutate(job.id)
-              openFmAssist()
             }}
-            onOpenListing={() => {
-              setFmJobContext({
-                title: job.job_title,
-                company: job.company_name,
-                url: job.canonical_url,
-                location: job.location,
-                blurb: (job.description_text || '').slice(0, 500),
-              })
-              openFmAssist()
-            }}
+            onOpenListing={() => openListingWithFm(job)}
             showActions={tab === 'open'}
           />
         ))}
@@ -344,11 +341,9 @@ function JobRow({
               {job.match_score != null ? ` · ${job.match_score}/100` : ''}
             </p>
           </div>
-          <ExternalListingLink
-            href={job.canonical_url}
-            className="btn-secondary shrink-0"
-            onClick={onOpenListing}
-          />
+          <button type="button" className="btn-secondary shrink-0" onClick={onOpenListing}>
+            Open listing
+          </button>
         </div>
 
         {showActions && (
@@ -369,13 +364,7 @@ function JobRow({
             >
               I’ll apply myself
             </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                onOpenListing()
-              }}
-            >
+            <button type="button" className="btn-secondary" onClick={onOpenListing}>
               FM answers
             </button>
             <button

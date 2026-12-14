@@ -25,22 +25,32 @@ def canonicalize_url(url: str) -> str:
     if not url:
         return ""
     parsed = urlparse(url.strip())
-    host = (parsed.netloc or "").lower()
-    if host in {"example.com", "www.example.com", "example.org", "example.net"}:
+    host = (parsed.netloc or "").lower().removeprefix("www.")
+    if host in {"example.com", "example.org", "example.net", "example.edu"}:
+        return ""
+    if host.endswith(".test") or host.endswith(".invalid") or host.endswith(".localhost"):
+        return ""
+    if "example-corp" in host:
         return ""
     query = [
         (k, v)
         for k, v in parse_qsl(parsed.query, keep_blank_values=True)
         if k.lower() not in TRACKING_PARAMS
     ]
-    clean = parsed._replace(
-        scheme=parsed.scheme.lower(),
-        netloc=parsed.netloc.lower(),
-        path=parsed.path.rstrip("/") or "/",
-        query=urlencode(query),
-        fragment="",
+    # Rewrite marketing Greenhouse embeds to the real board job URL
+    from app.utils.greenhouse_urls import prefer_greenhouse_job_url
+
+    rebuilt = urlunparse(
+        parsed._replace(
+            scheme=parsed.scheme.lower() or "https",
+            netloc=parsed.netloc.lower(),
+            path=parsed.path.rstrip("/") or "/",
+            query=urlencode(query),
+            fragment="",
+        )
     )
-    return urlunparse(clean)
+    preferred = prefer_greenhouse_job_url(absolute_url=rebuilt)
+    return preferred or rebuilt
 
 
 def content_hash(

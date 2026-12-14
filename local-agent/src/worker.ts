@@ -218,6 +218,9 @@ async function main() {
   console.log(
     "Chrome opens ONLY when you queue Assist. Verify stays HTTP-only unless VERIFY_USE_BROWSER=true."
   );
+  // Side-panel FM Assist can hit this Mac first (Apple FM when enabled)
+  const { startFmServer } = await import("./fmServer.js");
+  startFmServer();
   await api.registerWorker(workerId, process.platform);
   console.log("Registered.\n");
 

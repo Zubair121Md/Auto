@@ -1,11 +1,12 @@
 import type { MouseEventHandler, ReactNode } from 'react'
-import { ensureExternalUrl } from '../lib/urls'
+import { ensureExternalUrl, preferGreenhouseJobUrl } from '../lib/urls'
 
 type Props = {
   href: string | null | undefined
   className?: string
   children?: ReactNode
   onClick?: MouseEventHandler<HTMLAnchorElement>
+  companyHint?: string
 }
 
 /** Opens the real company job URL. Blocks example.com / blank placeholders. */
@@ -14,13 +15,15 @@ export function ExternalListingLink({
   className,
   children = 'Open listing',
   onClick,
+  companyHint = '',
 }: Props) {
-  const url = ensureExternalUrl(href)
+  const raw = ensureExternalUrl(href)
+  const url = raw ? preferGreenhouseJobUrl(raw, companyHint) : null
   if (!url) {
     return (
       <span
         className={className}
-        title="This job has no real company URL (test/placeholder link removed)"
+        title="This job has no real company URL (test/placeholder or expired listing)"
         style={{ opacity: 0.6, cursor: 'default' }}
       >
         Listing unavailable

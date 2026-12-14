@@ -120,11 +120,11 @@ async function tryStripeGreenhouse(page: Page): Promise<boolean> {
       return true;
     }
   }
-  // Common Stripe board token
-  const guess = `https://boards.greenhouse.io/stripe/jobs/${jid}`;
+  // Embed form — more reliable than boards → company careers redirect
+  const guess = `https://job-boards.greenhouse.io/embed/job_app?for=stripe&token=${jid}`;
   console.log(`[apply] Stripe → trying ${guess}`);
   const resp = await page.goto(guess, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
-  return Boolean(resp && resp.ok());
+  return Boolean(resp && !page.url().includes("error=true"));
 }
 
 async function tryDirectApplicationUrl(page: Page): Promise<boolean> {

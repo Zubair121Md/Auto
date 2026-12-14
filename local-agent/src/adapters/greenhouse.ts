@@ -5,7 +5,10 @@ import { openApplyFormAndWait, pageLooksLikeApplyForm } from "./applyForm.js";
 export const greenhouseAdapter: AtsAdapter = {
   kind: "greenhouse",
   match: (url) =>
-    /greenhouse\.io/i.test(url) || /boards\.greenhouse/i.test(url) || /grnh\.se/i.test(url),
+    /greenhouse\.io/i.test(url) ||
+    /job-boards\.greenhouse/i.test(url) ||
+    /grnh\.se/i.test(url) ||
+    /[?&]gh_jid=\d+/i.test(url),
   async openApplyForm(page) {
     let result = await openApplyFormAndWait(page);
     if (!result.opened) {

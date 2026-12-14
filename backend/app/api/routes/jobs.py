@@ -82,6 +82,14 @@ def cleanup_placeholders(db: Session = Depends(get_db)) -> dict:
     return job_service.cleanup_placeholder_jobs(db)
 
 
+@router.post("/jobs/repair-listing-urls")
+def repair_listing_urls(db: Session = Depends(get_db)) -> dict:
+    """Rewrite ?gh_jid= marketing URLs to boards.greenhouse.io and expire dead GH jobs."""
+    placeholders = job_service.cleanup_placeholder_jobs(db)
+    repaired = job_service.repair_listing_urls(db)
+    return {**placeholders, **repaired}
+
+
 @router.get("/jobs", response_model=list[JobOut])
 def list_jobs(
     q: Optional[str] = None,

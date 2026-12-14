@@ -70,20 +70,31 @@ class GreenhouseAdapter(JobSourceAdapter):
                         ]
                         if tokens and not any(t in blob for t in tokens):
                             continue
+                    from app.utils.greenhouse_urls import prefer_greenhouse_job_url
+
                     abs_url = (item.get("absolute_url") or "").strip()
                     if abs_url and not abs_url.startswith(("http://", "https://")):
                         abs_url = f"https://boards.greenhouse.io{abs_url if abs_url.startswith('/') else '/' + abs_url}"
+                    # Always store boards.greenhouse.io/…/jobs/{id} — marketing ?gh_jid= pages break Open listing
+                    job_id = item.get("id")
+                    abs_url = prefer_greenhouse_job_url(
+                        absolute_url=abs_url, board=str(board), job_id=job_id
+                    )
                     jobs.append(
                         {
                             "source_name": self.source_name,
-                            "source_job_id": str(item.get("id")),
+                            "source_job_id": str(job_id),
                             "canonical_url": abs_url,
                             "company_name": board.title(),
                             "job_title": title,
                             "location": loc or "Unknown",
                             "description_text": desc,
                             "posted_at": item.get("updated_at"),
-                            "source_metadata": {"board": board, "departments": item.get("departments")},
+                            "source_metadata": {
+                                "board": board,
+                                "departments": item.get("departments"),
+                                "absolute_url_raw": item.get("absolute_url"),
+                            },
                         }
                     )
                     if len(jobs) >= limit:

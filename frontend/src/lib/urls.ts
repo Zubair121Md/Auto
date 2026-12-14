@@ -18,6 +18,58 @@ function hostOf(url: string): string {
   }
 }
 
+/** Known company careers hosts → Greenhouse board tokens */
+const GH_BOARD_BY_HOST: Record<string, string> = {
+  'syndigo.com': 'syndigo',
+  'stripe.com': 'stripe',
+  'notion.so': 'notion',
+  'figma.com': 'figma',
+  'cloudflare.com': 'cloudflare',
+  'datadoghq.com': 'datadog',
+  'gitlab.com': 'gitlab',
+  'hashicorp.com': 'hashicorp',
+  'twilio.com': 'twilio',
+}
+
+/** Prefer boards.greenhouse.io/{board}/jobs/{id} over marketing ?gh_jid= pages. */
+export function preferGreenhouseJobUrl(raw: string, companyHint = ''): string {
+  try {
+    const u = new URL(raw)
+    const host = u.hostname.replace(/^www\./, '').toLowerCase()
+    const path = u.pathname
+    const boardJob = path.match(/\/([^/]+)\/jobs\/(\d+)/i)
+    // Embed form URL (avoids empty company careers filters)
+    const embedFor = u.searchParams.get('for')
+    const embedTok = u.searchParams.get('token')
+    if (/job-boards\.greenhouse\.io$/i.test(host) && embedFor && embedTok) {
+      return `https://job-boards.greenhouse.io/embed/job_app?for=${embedFor.toLowerCase()}&token=${embedTok}`
+    }
+    if (/greenhouse\.io$/i.test(host) && boardJob) {
+      return `https://job-boards.greenhouse.io/embed/job_app?for=${boardJob[1].toLowerCase()}&token=${boardJob[2]}`
+    }
+    const jid = u.searchParams.get('gh_jid') || u.searchParams.get('jobId')
+    if (jid) {
+      if (/greenhouse\.io$/i.test(host)) {
+        const token = path.split('/').filter(Boolean)[0]
+        if (token) {
+          return `https://job-boards.greenhouse.io/embed/job_app?for=${token.toLowerCase()}&token=${jid}`
+        }
+      }
+      const fromHost = GH_BOARD_BY_HOST[host]
+      const fromCompany = (companyHint || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '')
+      const token = fromHost || (fromCompany && fromCompany.length > 2 ? fromCompany : '')
+      if (token) {
+        return `https://job-boards.greenhouse.io/embed/job_app?for=${token}&token=${jid}`
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return raw
+}
+
 export function ensureExternalUrl(raw: string | null | undefined): string | null {
   if (!raw) return null
   const trimmed = raw.trim()
@@ -32,15 +84,26 @@ export function ensureExternalUrl(raw: string | null | undefined): string | null
   }
 
   const host = hostOf(url)
-  if (!host || BLOCKED_HOSTS.has(host) || host.endsWith('.example.com')) {
+  if (
+    !host ||
+    BLOCKED_HOSTS.has(host) ||
+    host.endsWith('.example.com') ||
+    host.endsWith('.test') ||
+    host.endsWith('.invalid') ||
+    host.includes('example-corp')
+  ) {
     return null
   }
-  return url
+  return preferGreenhouseJobUrl(url)
 }
 
-export function openExternalListing(raw: string | null | undefined): boolean {
-  const url = ensureExternalUrl(raw)
-  if (!url) return false
+export function openExternalListing(
+  raw: string | null | undefined,
+  companyHint = '',
+): boolean {
+  const base = ensureExternalUrl(raw)
+  if (!base) return false
+  const url = preferGreenhouseJobUrl(base, companyHint)
   window.open(url, '_blank', 'noopener,noreferrer')
   return true
 }

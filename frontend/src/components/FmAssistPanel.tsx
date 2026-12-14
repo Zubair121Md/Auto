@@ -101,7 +101,33 @@ export function FmAssistPanel() {
   const ctxLine = useMemo(() => jobContextText(jobCtx), [jobCtx])
 
   const suggest = useMutation({
-    mutationFn: (q: string) => suggestAnswer(q.trim(), ctxLine),
+    mutationFn: async (q: string) => {
+      const question = q.trim()
+      // Prefer Mac Apple FM when local worker FM server is up
+      try {
+        const local = await fetch('http://127.0.0.1:8787/suggest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question, context: ctxLine }),
+        })
+        if (local.ok) {
+          const body = (await local.json()) as { answer?: string; used?: boolean; source?: string }
+          if (body.used && body.answer) {
+            return {
+              answer: body.answer,
+              confidence: 0.8,
+              needs_manual: false,
+              sources: [{ source: 'apple_fm', title: 'Mac Foundation Model' }],
+              via: 'mac' as const,
+            }
+          }
+        }
+      } catch {
+        /* Mac FM offline — fall through to cloud RAG/LLM */
+      }
+      const cloud = await suggestAnswer(question, ctxLine)
+      return { ...cloud, via: 'cloud' as const }
+    },
     onSuccess: (res) => {
       setDraft(res.answer || '')
       const src = (res.sources || [])
@@ -111,6 +137,7 @@ export function FmAssistPanel() {
         .join(' · ')
       setMeta(
         [
+          res.via === 'mac' ? 'Mac FM' : 'Cloud RAG/LLM',
           res.needs_manual ? 'Needs your edit' : 'Draft ready — review before paste',
           `confidence ${Math.round((res.confidence || 0) * 100)}%`,
           src && `sources: ${src}`,
@@ -190,8 +217,9 @@ export function FmAssistPanel() {
               Situational answers
             </h2>
             <p className="mt-1 text-xs text-[var(--ink-muted)]">
-              For complex application questions while you browse the listing. Separate from automatic
-              form fill — you copy/paste after review.
+              Complex form questions while the listing is open. Tries your Mac FM first
+              (local worker :8787), else cloud RAG/LLM. Separate from automatic Help me fill —
+              copy/paste after you review.
             </p>
           </div>
           <button type="button" className="btn-secondary shrink-0" onClick={() => setOpen(false)}>
