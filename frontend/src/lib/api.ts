@@ -201,61 +201,12 @@ export async function discoverJobs(payload: {
   )
 }
 
-/** Crawl Greenhouse/Lever/Ashby employer boards (Hyd/BLR · 0–2 YOE). */
-export async function crawlEmployers(payload: {
-  batch_size?: number
-  max_boards?: number
-  continuous?: boolean
-} = {}): Promise<{
-  boards_crawled?: number
-  created?: number
-  updated?: number
-  verify_tasks_queued?: number
-  message?: string
-}> {
-  return json(
-    await apiFetch('/api/v1/employers/crawl', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        continuous: payload.continuous ?? true,
-        batch_size: payload.batch_size ?? 60,
-        max_boards: payload.max_boards ?? 200,
-        query:
-          'analyst OR business analyst OR data analyst OR python OR developer OR junior OR intern',
-      }),
-    }),
-  )
-}
-
 export async function queueIndiaVerifies(limit = 100): Promise<unknown> {
   return json(
     await apiFetch(`/api/v1/agent/tasks/verify-batch?limit=${limit}`, {
       method: 'POST',
     }),
   )
-}
-
-/** Discover + crawl + verify toward ~150 Open jobs. */
-export async function refillOpenPipeline(): Promise<{
-  discover: JobSearchResult
-  crawl?: Awaited<ReturnType<typeof crawlEmployers>>
-  verify?: unknown
-}> {
-  const discover = await discoverJobs({ limit: 100 })
-  let crawl: Awaited<ReturnType<typeof crawlEmployers>> | undefined
-  try {
-    crawl = await crawlEmployers({ continuous: true, max_boards: 120, batch_size: 40 })
-  } catch {
-    crawl = undefined
-  }
-  let verify: unknown
-  try {
-    verify = await queueIndiaVerifies(120)
-  } catch {
-    verify = undefined
-  }
-  return { discover, crawl, verify }
 }
 
 export async function fetchJobStats(): Promise<{
@@ -484,15 +435,39 @@ export async function crawlEmployers(payload: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        batch_size: payload.batch_size ?? 100,
-        query: payload.query ?? 'analyst OR python OR developer OR business',
+        batch_size: payload.batch_size ?? 60,
+        query:
+          payload.query ??
+          'analyst OR business analyst OR data analyst OR python OR developer OR junior OR intern',
         region: payload.region ?? '',
         ats_type: payload.ats_type ?? '',
-        continuous: payload.continuous ?? false,
-        max_boards: payload.max_boards ?? 500,
+        continuous: payload.continuous ?? true,
+        max_boards: payload.max_boards ?? 200,
       }),
     }),
   )
+}
+
+/** Discover + crawl + verify toward ~150 Open jobs. */
+export async function refillOpenPipeline(): Promise<{
+  discover: JobSearchResult
+  crawl?: Awaited<ReturnType<typeof crawlEmployers>>
+  verify?: unknown
+}> {
+  const discover = await discoverJobs({ limit: 100 })
+  let crawl: Awaited<ReturnType<typeof crawlEmployers>> | undefined
+  try {
+    crawl = await crawlEmployers({ continuous: true, max_boards: 120, batch_size: 40 })
+  } catch {
+    crawl = undefined
+  }
+  let verify: unknown
+  try {
+    verify = await queueIndiaVerifies(120)
+  } catch {
+    verify = undefined
+  }
+  return { discover, crawl, verify }
 }
 
 export async function fetchPortalQueue(): Promise<Job[]> {

@@ -14,6 +14,16 @@ function edu(p: ApplyPacket) {
   return (p.candidate.education && p.candidate.education[0]) || null;
 }
 
+/** Strip +91 / spaces so phone fields don't become "too long". */
+export function indiaLocalPhone(raw: string): string {
+  let d = String(raw || "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+91")) d = d.slice(3);
+  else if (d.startsWith("91") && d.length > 10) d = d.slice(2);
+  d = d.replace(/\D/g, "");
+  if (d.length > 10) d = d.slice(-10);
+  return d;
+}
+
 const RULES: Rule[] = [
   {
     key: "first_name",
@@ -41,11 +51,17 @@ const RULES: Rule[] = [
   {
     key: "phone",
     patterns: [/\bphone\b/, /\bmobile\b/, /\btel\b/, /autocomplete.*tel/],
-    from: (p) => p.candidate.phone || "",
+    // National number only — Greenhouse has a separate country dial select
+    from: (p) => indiaLocalPhone(p.candidate.phone || ""),
+  },
+  {
+    key: "phone_country",
+    patterns: [/phone.*country|country.*code|dial[\s_-]*code/],
+    from: () => "India",
   },
   {
     key: "country",
-    patterns: [/^country\b/, /country[\s_-]*(of[\s_-]*residence|code)/, /(current|your)[\s_-]*country/],
+    patterns: [/^country\b/, /country[\s_-]*of[\s_-]*residence/, /(current|your)[\s_-]*country/],
     from: () => "India",
   },
   {

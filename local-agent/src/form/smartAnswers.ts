@@ -222,8 +222,26 @@ export function heuristicAnswer(
     return String(edu.end_year || "2025");
   }
 
-  if (/^country\b|country of residence|phone.*country/.test(t)) {
+  if (/phone.*country|country.*code|dial[\s_-]*code/.test(t)) {
+    return pick(["India", "+91", "IN (+91)", "India (+91)"]) || "India";
+  }
+  if (/^country\b|country of residence/.test(t)) {
     return pick(["India", "IN", "Republic of India"]) || "India";
+  }
+  if (/primary focus|research\/work|reinforcement learning|nlp|llm|computer vision/.test(t)) {
+    return (
+      pick([
+        "Data Analytics",
+        "Machine Learning",
+        "Software Engineering",
+        "Python",
+        "NLP",
+        "Other",
+      ]) || "Data Analytics / Python / Applied ML"
+    );
+  }
+  if (/publications|google scholar/.test(t)) {
+    return "N/A — no peer-reviewed publications yet.";
   }
   if (/\bcity\b|location \(city\)|current city/.test(t)) {
     const city = (c.city || "Bengaluru").split(",")[0].trim();

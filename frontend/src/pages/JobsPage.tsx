@@ -123,9 +123,7 @@ export function JobsPage() {
       setMessage(vars.applied ? 'Ticked — Applied. Refilling Open…' : 'Unticked — back to Open')
       await refresh()
       if (vars.applied) {
-        // Top Open back toward ~150 in the background
-        void import('../lib/api')
-          .then(({ refillOpenPipeline }) => refillOpenPipeline())
+        void refillOpenPipeline()
           .then(() => refresh())
           .catch(() => undefined)
       }

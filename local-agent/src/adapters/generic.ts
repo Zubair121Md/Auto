@@ -2,7 +2,8 @@ import type { Page } from "playwright";
 import type { ApplyPacket } from "../api/backendClient.js";
 import { detectFields } from "../form/fieldDetector.js";
 import { mapFieldsToValues } from "../form/fieldMapper.js";
-import { fillChoiceControl, fillReactInput } from "../form/reactFill.js";
+import { indiaLocalPhone } from "../form/fieldMapper.js";
+import { clickChoiceByLabel, fillChoiceControl, fillReactInput } from "../form/reactFill.js";
 import { heuristicAnswer } from "../form/smartAnswers.js";
 import type { AtsAdapter, FillResult } from "./types.js";
 
@@ -21,10 +22,13 @@ function candidatesFor(value: string): string[] {
   if (!v) return [];
   const out = [v];
   if (/bangalore|bengaluru/i.test(v)) out.push("Bangalore", "Bengaluru", "Bangalore, India", "Bengaluru, India");
-  if (/^india$/i.test(v)) out.push("India", "IN", "Republic of India");
+  if (/^india$/i.test(v)) out.push("India", "IN", "India (+91)", "+91", "Republic of India");
   if (/linkedin/i.test(v)) out.push("LinkedIn", "Linkedin");
   if (/^no$/i.test(v)) out.push("No", "I do not", "Will not require");
   if (/0-1|0 – 1/i.test(v)) out.push("0-1", "0 – 1", "Less than 1", "0-2", "Entry level");
+  if (/not applicable|n\/a/i.test(v)) out.push("Not applicable", "N/A", "NA", "None of the above", "Does not apply");
+  if (/asia/i.test(v)) out.push("Asia", "India", "South Asia", "APAC", "Asia Pacific");
+  if (/yes/i.test(v)) out.push("Yes", "I understand", "I agree", "Agree");
   return [...new Set(out)];
 }
 
@@ -133,28 +137,97 @@ async function fillMapped(page: Page, packet: ApplyPacket, ats: FillResult["ats"
     notes.push(`pass2: ${String(err).slice(0, 80)}`);
   }
 
-  // Legacy catch-alls with React setter
+  // Legacy catch-alls — always force core identity (React often clears soft fills)
   const c = packet.candidate;
   const first = (c.full_name || "").split(/\s+/)[0] || "";
   const last = (c.full_name || "").trim().split(/\s+/).slice(1).join(" ");
-  const legacy: [string, string, string][] = [
-    ["first_name", 'input[name="first_name"], #first_name, input[autocomplete="given-name"]', first],
-    ["last_name", 'input[name="last_name"], #last_name, input[autocomplete="family-name"]', last],
-    ["email", 'input[type="email"], input[name="email"], input[autocomplete="email"]', c.email || ""],
-    ["phone", 'input[type="tel"], input[name="phone"], input[autocomplete="tel"]', c.phone || ""],
-    ["linkedin", 'input[name*="linkedin" i], input[id*="linkedin" i]', c.linkedin_url || ""],
+  const phoneLocal = indiaLocalPhone(c.phone || "");
+  const legacy: [string, string, string, boolean][] = [
+    ["first_name", 'input[name="first_name"], #first_name, input[autocomplete="given-name"]', first, true],
+    ["last_name", 'input[name="last_name"], #last_name, input[autocomplete="family-name"]', last, true],
+    ["email", 'input[type="email"], input[name="email"], input[autocomplete="email"]', c.email || "", true],
+    ["phone", 'input[type="tel"], input[name="phone"], input[autocomplete="tel"], #phone', phoneLocal, true],
+    ["linkedin", 'input[name*="linkedin" i], input[id*="linkedin" i]', c.linkedin_url || "", false],
   ];
-  for (const [key, sel, value] of legacy) {
+  for (const [key, sel, value, force] of legacy) {
     if (!value?.trim()) continue;
-    if (filled.some((x) => x.startsWith(`${key}:`))) continue;
     const loc = page.locator(sel).first();
     if ((await loc.count()) === 0) continue;
     const current = await loc.inputValue().catch(() => "");
-    if (current?.trim()) continue;
+    if (!force && current?.trim()) continue;
+    // Rewrite oversized / wrong phone
+    if (key === "phone" && current && (current.replace(/\D/g, "").length > 10 || current.includes("+91"))) {
+      await fillReactInput(loc, phoneLocal);
+      filled.push(`${key}:normalized`);
+      continue;
+    }
+    if (current?.trim() === value.trim()) continue;
     if (await fillReactInput(loc, value)) filled.push(`${key}:legacy`);
   }
 
-  // Blur to trigger Greenhouse HTML5 / React validators
+  // Phone country dial → India (+91) when present as select/combobox
+  const phoneCountry = page.locator(
+    'select[name*="country" i], select[id*="country" i], [aria-label*="Country" i], [aria-label*="country code" i]'
+  ).first();
+  if ((await phoneCountry.count()) > 0) {
+    const got = await fillChoiceControl(page, phoneCountry, ["India", "+91", "IN", "India (+91)"]);
+    if (got) filled.push(`phone_country:${got}`);
+  }
+
+  // Preferred office / privacy / recording as radio or checkbox by label
+  const bangalore = await clickChoiceByLabel(page, ["Bangalore", "Bengaluru"]);
+  if (bangalore) filled.push(`office:${bangalore}`);
+
+  const privacy = page.getByLabel(/privacy notice|i confirm that i have read/i).first();
+  if ((await privacy.count()) > 0) {
+    await privacy.check({ force: true }).catch(() => privacy.click({ force: true }));
+    filled.push("privacy:checked");
+  }
+
+  // Label-driven required leftovers (Squarepoint custom questions)
+  const byLabel: [RegExp, string[]][] = [
+    [/immigration status/i, ["Not applicable", "N/A", "None of the above", "Does not apply"]],
+    [/work sponsorship/i, ["No", "I do not", "Will not"]],
+    [/region you are currently located/i, ["Asia", "India", "South Asia", "APAC"]],
+    [/audio or video recording|legal compliance/i, ["Yes", "I understand", "Agree"]],
+    [/how did you hear/i, ["LinkedIn", "Company website"]],
+    [/school/i, ["VIT Chennai", "VIT", "Vellore Institute"]],
+    [/degree/i, ["Integrated M.Tech", "Master", "M.Tech", "MTech"]],
+  ];
+  for (const [re, opts] of byLabel) {
+    const el = page.getByLabel(re).first();
+    if ((await el.count().catch(() => 0)) === 0) continue;
+    const tag = await el.evaluate(`(e) => (e.tagName || "").toLowerCase()`).catch(() => "");
+    if (tag === "select" || (await el.getAttribute("role")) === "combobox") {
+      const got = await fillChoiceControl(page, el, opts);
+      if (got) filled.push(`label:${got}`);
+    } else if (tag === "input" || tag === "textarea") {
+      const cur = await el.inputValue().catch(() => "");
+      if (!cur?.trim()) {
+        const h = heuristicAnswer(re.source, packet) || opts[0];
+        if (h && (await fillReactInput(el, h))) filled.push(`label-text:${re.source.slice(0, 24)}`);
+      }
+    }
+  }
+
+  // Research focus / GPA by heuristic text search on empty inputs
+  const research = page.getByLabel(/primary focus|research\/work/i).first();
+  if ((await research.count()) > 0) {
+    const cur = await research.inputValue().catch(() => "");
+    if (!cur?.trim()) {
+      await fillReactInput(research, "Data Analytics / Python / Applied ML");
+      filled.push("research:focus");
+    }
+  }
+  const gpa = page.getByLabel(/grade point|gpa/i).first();
+  if ((await gpa.count()) > 0) {
+    const cur = await gpa.inputValue().catch(() => "");
+    if (!cur?.trim()) {
+      await fillReactInput(gpa, "7.78/10");
+      filled.push("gpa:7.78/10");
+    }
+  }
+
   await page.locator("body").click({ position: { x: 5, y: 5 } }).catch(() => undefined);
 
   return { ats, filled, notes };

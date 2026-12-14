@@ -23,16 +23,22 @@ export async function fillReactInput(locator: Locator, value: string): Promise<b
   if (!value) return false;
   try {
     await locator.scrollIntoViewIfNeeded().catch(() => undefined);
-    await locator.click({ timeout: 2000 }).catch(() => undefined);
+    await locator.click({ timeout: 2500 }).catch(() => undefined);
+    await locator.fill("").catch(() => undefined);
     const ok = await locator.evaluate(SET_VALUE_JS, value).catch(() => false);
     if (!ok) {
       await locator.fill(value, { timeout: 3000 });
     }
-    // Confirm React kept it
-    const current = await locator.inputValue().catch(() => "");
-    if (current?.trim()) return true;
-    await locator.fill(value, { force: true }).catch(() => undefined);
-    return Boolean((await locator.inputValue().catch(() => "")).trim());
+    let current = await locator.inputValue().catch(() => "");
+    if (current?.trim() === value.trim()) return true;
+    // Greenhouse often needs real keystrokes for React controlled inputs
+    await locator.fill("").catch(() => undefined);
+    await locator.pressSequentially(value, { delay: 12 }).catch(async () => {
+      await locator.fill(value, { force: true });
+    });
+    await locator.press("Tab").catch(() => undefined);
+    current = await locator.inputValue().catch(() => "");
+    return Boolean(current?.trim());
   } catch {
     return false;
   }
@@ -149,6 +155,43 @@ export async function fillDropdownByClick(
   }
   // Close if we opened nothing useful
   await page.keyboard.press("Escape").catch(() => undefined);
+  return null;
+}
+
+/** Click a radio / checkbox option by visible label text (Squarepoint office list). */
+export async function clickChoiceByLabel(
+  page: Page,
+  candidates: string[]
+): Promise<string | null> {
+  for (const want of candidates) {
+    if (!want.trim()) continue;
+    const re = new RegExp(`^\\s*${escapeRe(want.trim())}\\s*$`, "i");
+    // label text next to radio
+    const byLabel = page.getByLabel(re).first();
+    if ((await byLabel.count().catch(() => 0)) > 0) {
+      try {
+        await byLabel.check({ force: true, timeout: 2000 });
+        return want;
+      } catch {
+        await byLabel.click({ force: true }).catch(() => undefined);
+        return want;
+      }
+    }
+    const label = page.locator("label:visible").filter({ hasText: re }).first();
+    if ((await label.count().catch(() => 0)) > 0) {
+      try {
+        await label.click({ timeout: 2000 });
+        return want;
+      } catch {
+        /* next */
+      }
+    }
+    const radio = page.getByRole("radio", { name: re }).first();
+    if ((await radio.count().catch(() => 0)) > 0) {
+      await radio.check({ force: true }).catch(() => radio.click({ force: true }));
+      return want;
+    }
+  }
   return null;
 }
 
