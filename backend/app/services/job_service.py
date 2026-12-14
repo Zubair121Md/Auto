@@ -169,15 +169,10 @@ def upsert_normalized_job(
         # Keep senior / 3+ YOE roles out of the active junior feed
         if not junior_ok:
             existing.status = "expired"
-            existing.qc_json = {
-                **(existing.qc_json or {}),
-                "issues": list(
-                    {
-                        *(existing.qc_json or {}).get("issues") or [],
-                        "experience_above_0_2",
-                    }
-                ),
-            }
+            prior_issues = list((existing.qc_json or {}).get("issues") or [])
+            if "experience_above_0_2" not in prior_issues:
+                prior_issues.append("experience_above_0_2")
+            existing.qc_json = {**(existing.qc_json or {}), "issues": prior_issues}
         else:
             existing.status = normalized.get("status") or existing.status
         db.query(JobMatch).filter(JobMatch.job_id == existing.id).delete()

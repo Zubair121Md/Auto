@@ -651,10 +651,10 @@ def apply_verify_result(db: Session, task_id: UUID, result: dict[str, Any]) -> A
     }
     if interpreted.get("active") and india_ok and not junior_ok:
         job.status = "expired"
-        job.qc_json = {
-            **(job.qc_json or {}),
-            "issues": list({*((job.qc_json or {}).get("issues") or []), "experience_above_0_2"}),
-        }
+        prior_issues = list((job.qc_json or {}).get("issues") or [])
+        if "experience_above_0_2" not in prior_issues:
+            prior_issues.append("experience_above_0_2")
+        job.qc_json = {**(job.qc_json or {}), "issues": prior_issues}
         db.commit()
         db.refresh(task)
         return task
