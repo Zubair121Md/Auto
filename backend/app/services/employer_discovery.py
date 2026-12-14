@@ -13,6 +13,8 @@ from app.integrations.ashby import AshbyAdapter
 from app.integrations.greenhouse import GreenhouseAdapter
 from app.integrations.lever import LeverAdapter
 from app.integrations.rss_feeds import RssFeedAdapter
+from app.integrations.smartrecruiters import SmartRecruitersAdapter
+from app.integrations.workday import WorkdayAdapter
 from app.models.employer import EmployerBoard
 from app.models.job import Job
 from app.services import job_service
@@ -27,7 +29,10 @@ from app.utils.india_locations import is_india_eligible_job
 
 BATCH_DEFAULT = 25
 # Public ATS job-board APIs only list open postings, so presence there is the live check.
-ATS_API_TYPES = {"greenhouse", "lever", "ashby"}
+ATS_API_TYPES = {"greenhouse", "lever", "ashby", "workday", "smartrecruiters"}
+# Sources whose listing lacks the JD; adapters fetch details for unseen postings only.
+DETAIL_TYPES = {"workday", "smartrecruiters"}
+DETAILED_IDS_KEEP = 5000
 BOARD_GAP_SECONDS = 0.3
 FETCH_CONCURRENCY = 4
 
@@ -66,11 +71,14 @@ async def crawl_employer_batch(
     per_board: list[dict[str, Any]] = []
 
     sem = asyncio.Semaphore(FETCH_CONCURRENCY)
+    skip_ids = {b.id: _skip_detail_ids(db, b) for b in boards if b.ats_type in DETAIL_TYPES}
 
     async def fetch(board: EmployerBoard) -> list[dict] | Exception:
         async with sem:
             try:
-                return await _fetch_board(board, query=query, limit=2000)
+                return await _fetch_board(
+                    board, query=query, limit=2000, skip_detail_ids=skip_ids.get(board.id)
+                )
             except Exception as exc:  # noqa: BLE001
                 return exc
 
@@ -82,6 +90,9 @@ async def crawl_employer_batch(
                 raise records
             if not query and records:
                 _expire_missing(db, board, records)
+            if board.ats_type in DETAIL_TYPES:
+                _remember_detailed(board, records)
+                records = [r for r in records if not r.get("_listing_only")]
             # India-only ingest (no Remote-US / bare worldwide remote)
             india_records = [
                 r
@@ -271,11 +282,45 @@ def _expire_missing(db: Session, board: EmployerBoard, records: list[dict]) -> i
     return expired
 
 
+def _skip_detail_ids(db: Session, board: EmployerBoard) -> list[str]:
+    known = [
+        row[0]
+        for row in db.query(Job.source_job_id)
+        .filter(Job.employer_board_id == board.id, Job.source_job_id.isnot(None))
+        .all()
+    ]
+    return known + list((board.metadata_json or {}).get("detailed_ids") or [])
+
+
+def _remember_detailed(board: EmployerBoard, records: list[dict]) -> None:
+    meta = dict(board.metadata_json or {})
+    ids = list(meta.get("detailed_ids") or [])
+    seen = set(ids)
+    ids += [str(r["source_job_id"]) for r in records if r.get("_detailed") and str(r["source_job_id"]) not in seen]
+    meta["detailed_ids"] = ids[-DETAILED_IDS_KEEP:]
+    board.metadata_json = meta
+
+
 async def _fetch_board(
-    board: EmployerBoard, *, query: str, limit: int
+    board: EmployerBoard,
+    *,
+    query: str,
+    limit: int,
+    skip_detail_ids: Optional[list[str]] = None,
 ) -> list[dict]:
     ats = board.ats_type
     criteria = {"query": query, "limit": limit, "gap_seconds": BOARD_GAP_SECONDS}
+    if ats in DETAIL_TYPES:
+        adapter = WorkdayAdapter() if ats == "workday" else SmartRecruitersAdapter()
+        return list(
+            await adapter.search_jobs(
+                {
+                    "boards": [board.board_token],
+                    "company_name": board.company_name,
+                    "skip_detail_ids": skip_detail_ids or [],
+                }
+            )
+        )
     if ats == "greenhouse":
         return list(await GreenhouseAdapter().search_jobs({**criteria, "boards": [board.board_token]}))
     if ats == "lever":

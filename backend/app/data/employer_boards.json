@@ -5966,5 +5966,125 @@
     "career_url": "https://www.zoho.com/careers/",
     "region_hint": "india",
     "enabled": true
+  },
+  {
+    "company_name": "Bosch",
+    "ats_type": "smartrecruiters",
+    "board_token": "BoschGroup",
+    "career_url": "https://jobs.smartrecruiters.com/BoschGroup",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Freshworks",
+    "ats_type": "smartrecruiters",
+    "board_token": "Freshworks",
+    "career_url": "https://jobs.smartrecruiters.com/Freshworks",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "NielsenIQ",
+    "ats_type": "smartrecruiters",
+    "board_token": "NielsenIQ",
+    "career_url": "https://jobs.smartrecruiters.com/NielsenIQ",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Experian",
+    "ats_type": "smartrecruiters",
+    "board_token": "Experian",
+    "career_url": "https://jobs.smartrecruiters.com/Experian",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Swiggy",
+    "ats_type": "smartrecruiters",
+    "board_token": "Swiggy",
+    "career_url": "https://jobs.smartrecruiters.com/Swiggy",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Western Digital",
+    "ats_type": "smartrecruiters",
+    "board_token": "WesternDigital",
+    "career_url": "https://jobs.smartrecruiters.com/WesternDigital",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Continental",
+    "ats_type": "smartrecruiters",
+    "board_token": "Continental",
+    "career_url": "https://jobs.smartrecruiters.com/Continental",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Grab",
+    "ats_type": "smartrecruiters",
+    "board_token": "Grab",
+    "career_url": "https://jobs.smartrecruiters.com/Grab",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Wise",
+    "ats_type": "smartrecruiters",
+    "board_token": "Wise",
+    "career_url": "https://jobs.smartrecruiters.com/Wise",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Entain",
+    "ats_type": "smartrecruiters",
+    "board_token": "Entain",
+    "career_url": "https://jobs.smartrecruiters.com/Entain",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Unacademy",
+    "ats_type": "smartrecruiters",
+    "board_token": "Unacademy",
+    "career_url": "https://jobs.smartrecruiters.com/Unacademy",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Salesforce",
+    "ats_type": "workday",
+    "board_token": "salesforce|wd12|External_Career_Site",
+    "career_url": "https://salesforce.wd12.myworkdayjobs.com/en-US/External_Career_Site",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "Amgen",
+    "ats_type": "workday",
+    "board_token": "amgen|wd1|Careers",
+    "career_url": "https://amgen.wd1.myworkdayjobs.com/en-US/Careers",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "HP",
+    "ats_type": "workday",
+    "board_token": "hp|wd5|ExternalCareerSite",
+    "career_url": "https://hp.wd5.myworkdayjobs.com/en-US/ExternalCareerSite",
+    "region_hint": "india",
+    "enabled": true
+  },
+  {
+    "company_name": "S&P Global",
+    "ats_type": "workday",
+    "board_token": "spgi|wd5|SPGI_Careers",
+    "career_url": "https://spgi.wd5.myworkdayjobs.com/en-US/SPGI_Careers",
+    "region_hint": "india",
+    "enabled": true
   }
 ]
