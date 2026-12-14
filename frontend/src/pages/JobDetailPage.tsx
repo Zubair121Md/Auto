@@ -1,7 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ExternalListingLink } from '../components/ExternalListingLink'
-import { fetchJob, prepareApplication, prepareManualEntry, updateJobState } from '../lib/api'
+import {
+  createAssistTask,
+  fetchJob,
+  markJobApplied,
+  prepareApplication,
+  prepareManualEntry,
+  updateJobState,
+} from '../lib/api'
 
 export function JobDetailPage() {
   const { jobId } = useParams()
@@ -13,31 +20,39 @@ export function JobDetailPage() {
     enabled: Boolean(jobId),
   })
 
-  const stateMutation = useMutation({
-    mutationFn: (action: 'save' | 'dismiss' | 'interested' | 'match') =>
-      updateJobState(jobId!, action),
-    onSuccess: async (_data, action) => {
-      await queryClient.invalidateQueries({ queryKey: ['job', jobId] })
-      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
-      if (action === 'dismiss') navigate('/jobs')
+  const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['job', jobId] })
+    await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
+  }
+
+  const tickMutation = useMutation({
+    mutationFn: (applied: boolean) => markJobApplied(jobId!, applied),
+    onSuccess: async (_d, applied) => {
+      await refresh()
+      if (applied) navigate('/jobs?tab=applied')
     },
   })
 
-  const prepareMutation = useMutation({
-    mutationFn: () => prepareApplication(jobId!),
+  const dismissMutation = useMutation({
+    mutationFn: () => updateJobState(jobId!, 'dismiss'),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['applications'] })
-      navigate('/applications')
+      await refresh()
+      navigate('/jobs')
     },
+  })
+
+  const assistMutation = useMutation({
+    mutationFn: async () => {
+      const app = await prepareApplication(jobId!)
+      return createAssistTask(app.id)
+    },
+    onSuccess: refresh,
   })
 
   const manualMutation = useMutation({
     mutationFn: () => prepareManualEntry(jobId!),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['applications'] })
-      navigate('/applications?tab=manual')
-    },
+    onSuccess: refresh,
   })
 
   if (jobQuery.isLoading) return <p>Loading…</p>
@@ -50,77 +65,82 @@ export function JobDetailPage() {
   }
 
   const job = jobQuery.data
+  const applied = job.user_state === 'applied'
 
   return (
     <section className="space-y-6">
       <Link to="/jobs" className="text-sm text-[var(--accent)]">
         ← Jobs
       </Link>
-      <div>
-        <h1 className="text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
-          {job.job_title}
-        </h1>
-        <p className="mt-2 text-[var(--ink-muted)]">
-          {job.company_name} · {job.location} · {job.work_mode} · {job.employment_type}
-        </p>
+      <div className="flex flex-wrap items-start gap-4">
+        <button
+          type="button"
+          className={[
+            'flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border text-xl',
+            applied
+              ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+              : 'border-[var(--line)] bg-white text-[var(--ink-muted)]',
+          ].join(' ')}
+          disabled={tickMutation.isPending}
+          onClick={() => tickMutation.mutate(!applied)}
+          title={applied ? 'Untick applied' : 'Tick when applied'}
+        >
+          {applied ? '✓' : '○'}
+        </button>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
+            {job.job_title}
+          </h1>
+          <p className="mt-2 text-[var(--ink-muted)]">
+            {job.company_name} · {job.location} · {job.work_mode}
+          </p>
+          {applied && (
+            <p className="mt-1 text-sm font-semibold text-[var(--accent)]">Applied ✓</p>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">
-        <Info label="Match score" value={job.match_score != null ? `${job.match_score}/100` : '—'} />
-        <Info label="Role track / resume" value={job.matched_role_name ?? '—'} />
+        <Info label="Match" value={job.match_score != null ? `${job.match_score}/100` : '—'} />
+        <Info label="Role" value={job.matched_role_name ?? '—'} />
         <Info
-          label="LPA in JD vs you"
-          value={`${job.lpa_min ?? '—'}–${job.lpa_max ?? '—'} · ${job.lpa_fit_status ?? 'unknown'}`}
+          label="LPA"
+          value={`${job.lpa_min ?? '—'}–${job.lpa_max ?? '—'} · ${job.lpa_fit_status ?? '—'}`}
         />
-      </div>
-
-      <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
-        <h2 className="font-semibold">Why this match</h2>
-        <p className="mt-2 text-sm text-[var(--ink-muted)]">{job.match_explanation}</p>
-        <p className="mt-2 text-sm text-[var(--ink-muted)]">{job.lpa_fit_explanation}</p>
       </div>
 
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
           className="btn-primary"
-          disabled={prepareMutation.isPending || manualMutation.isPending}
-          onClick={() => prepareMutation.mutate()}
+          disabled={assistMutation.isPending}
+          onClick={() => assistMutation.mutate()}
         >
-          {prepareMutation.isPending ? 'Preparing…' : 'Prepare application'}
+          {assistMutation.isPending ? 'Starting…' : 'Help me fill'}
         </button>
         <button
           type="button"
           className="btn-secondary"
-          disabled={prepareMutation.isPending || manualMutation.isPending}
+          disabled={manualMutation.isPending}
           onClick={() => manualMutation.mutate()}
         >
-          {manualMutation.isPending ? 'Moving…' : 'Manual entry'}
-        </button>
-        <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('interested')}>
-          Mark interested
-        </button>
-        <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('save')}>
-          Save
+          I’ll apply myself
         </button>
         <button
           type="button"
           className="btn-secondary"
-          disabled={stateMutation.isPending}
-          onClick={() => stateMutation.mutate('dismiss')}
+          disabled={tickMutation.isPending}
+          onClick={() => tickMutation.mutate(true)}
         >
-          {stateMutation.isPending && stateMutation.variables === 'dismiss' ? 'Dismissing…' : 'Dismiss'}
+          Mark applied ✓
         </button>
-        <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('match')}>
-          Re-run role match
+        <button type="button" className="btn-secondary" onClick={() => dismissMutation.mutate()}>
+          Skip
         </button>
         <ExternalListingLink href={job.canonical_url} className="btn-secondary">
           Open listing
         </ExternalListingLink>
       </div>
-      {prepareMutation.isError && (
-        <p className="text-sm text-[var(--warn)]">{(prepareMutation.error as Error).message}</p>
-      )}
 
       <div className="rounded-[var(--radius)] border border-[var(--line)] bg-white p-5">
         <h2 className="font-semibold">Job description</h2>

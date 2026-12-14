@@ -204,6 +204,7 @@ export async function fetchJobStats(): Promise<{
   strong_matches: number
   interested: number
   saved: number
+  applied?: number
   openable_listings?: number
   pending_verify?: number
   verified_any?: number
@@ -213,9 +214,14 @@ export async function fetchJobStats(): Promise<{
 
 export async function updateJobState(
   id: string,
-  action: 'save' | 'dismiss' | 'interested' | 'match',
+  action: 'save' | 'dismiss' | 'interested' | 'match' | 'applied',
 ): Promise<Job> {
   return json(await apiFetch(`/api/v1/jobs/${id}/${action}`, { method: 'POST' }))
+}
+
+export async function markJobApplied(id: string, applied = true): Promise<Job> {
+  const q = applied ? '' : '?applied=false'
+  return json(await apiFetch(`/api/v1/jobs/${id}/applied${q}`, { method: 'POST' }))
 }
 
 export type AppSettings = {

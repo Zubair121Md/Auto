@@ -132,11 +132,11 @@ export function LocalAgentPage() {
           >
             {pilot.isPending ? 'Starting…' : 'Run fill pilot'}
           </button>
-          <Link to="/applications" className="btn-secondary">
-            Applications
+          <Link to="/jobs" className="btn-secondary">
+            Jobs
           </Link>
-          <Link to="/jobs?view=all" className="btn-secondary">
-            Verified Jobs
+          <Link to="/jobs?tab=applied" className="btn-secondary">
+            Applied ✓
           </Link>
         </div>
       </div>
@@ -261,7 +261,7 @@ function ActivityCard({
         <div className="min-w-0">
           {isApply && row.application_id ? (
             <Link
-              to={`/applications/${row.application_id}`}
+              to="/jobs"
               className="font-medium text-[var(--ink)] hover:text-[var(--accent)] hover:underline"
             >
               {row.title}
@@ -294,9 +294,9 @@ function ActivityCard({
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
-        {isApply && row.application_id && (
-          <Link to={`/applications/${row.application_id}`} className="btn-primary">
-            Open application workspace
+        {isApply && (
+          <Link to="/jobs" className="btn-primary">
+            Back to Jobs — tick ✓ when done
           </Link>
         )}
         {formUrl && (

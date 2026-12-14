@@ -148,6 +148,16 @@ def interested_job(job_id: UUID, db: Session = Depends(get_db)) -> JobOut:
     return job_service.set_job_state(db, job_id, "interested")
 
 
+@router.post("/jobs/{job_id}/applied", response_model=JobOut)
+def applied_job(
+    job_id: UUID,
+    applied: bool = Query(default=True),
+    db: Session = Depends(get_db),
+) -> JobOut:
+    """Tick / untick Applied — stays on Jobs (no Applications tab)."""
+    return job_service.mark_job_applied(db, job_id, applied=applied)
+
+
 @router.post("/jobs/{job_id}/match", response_model=JobOut)
 def rematch_job(job_id: UUID, db: Session = Depends(get_db)) -> JobOut:
     return job_service.rematch_job(db, job_id)

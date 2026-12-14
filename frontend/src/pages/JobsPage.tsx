@@ -1,94 +1,114 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
+  createAssistTask,
   discoverJobs,
-  fetchIntegrations,
   fetchJobs,
-  fetchProfile,
+  markJobApplied,
   prepareApplication,
   prepareManualEntry,
   updateJobState,
 } from '../lib/api'
 import type { Job } from '../types/jobs'
 
-const INDIA_CITIES = [
-  { key: 'hyderabad', label: 'Hyderabad' },
-  { key: 'bangalore', label: 'Bangalore' },
-]
-
-const DEFAULT_CITIES = ['hyderabad', 'bangalore']
+type ViewTab = 'open' | 'applied' | 'skipped'
 
 export function JobsPage() {
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
-  const viewAll = searchParams.get('view') === 'all'
-  const minScoreParam = searchParams.get('min_score')
-  const userStateParam = searchParams.get('user_state') || ''
-  const openableParam = searchParams.get('openable') === '1'
-
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tab: ViewTab =
+    searchParams.get('tab') === 'applied'
+      ? 'applied'
+      : searchParams.get('tab') === 'skipped'
+        ? 'skipped'
+        : 'open'
   const [q, setQ] = useState('')
-  // Always Hyderabad + Bangalore unless view=all
-  const [cities, setCities] = useState<string[]>(viewAll ? [] : [...DEFAULT_CITIES])
-  const [roleSlug, setRoleSlug] = useState('')
-  const [source, setSource] = useState('')
-  const [workMode, setWorkMode] = useState('')
-  const [lpaFit, setLpaFit] = useState('')
-  const [userState, setUserState] = useState(userStateParam)
-  const [minScore, setMinScore] = useState(minScoreParam || '')
-  const [openableOnly, setOpenableOnly] = useState(openableParam)
   const [message, setMessage] = useState('')
-  const [query, setQuery] = useState('analyst OR business analyst OR data analyst OR python')
+  const [busyId, setBusyId] = useState<string | null>(null)
 
-  useEffect(() => {
-    setCities(viewAll ? [] : [...DEFAULT_CITIES])
-    if (userStateParam) setUserState(userStateParam)
-    if (minScoreParam) setMinScore(minScoreParam)
-    if (openableParam) setOpenableOnly(true)
-  }, [viewAll, userStateParam, minScoreParam, openableParam])
-
-  const filters = useMemo(
-    () => ({
+  const filters = useMemo(() => {
+    if (tab === 'applied') {
+      return {
+        q,
+        cities: 'hyderabad,bangalore',
+        user_state: 'applied',
+        unapplied_only: false,
+        india_only: 'true',
+        verified_only: true,
+      }
+    }
+    if (tab === 'skipped') {
+      return {
+        q,
+        cities: 'hyderabad,bangalore',
+        user_state: 'dismissed',
+        unapplied_only: false,
+        india_only: 'true',
+        verified_only: true,
+      }
+    }
+    return {
       q,
-      cities: cities.length ? cities.join(',') : DEFAULT_CITIES.join(','),
-      role_slug: roleSlug,
-      source,
-      work_mode: workMode,
-      lpa_fit: lpaFit,
-      user_state: userState || undefined,
-      min_score: minScore || undefined,
+      cities: 'hyderabad,bangalore',
       unapplied_only: true,
-      openable_only: openableOnly || undefined,
       india_only: 'true',
       verified_only: true,
-    }),
-    [q, cities, roleSlug, source, workMode, lpaFit, userState, minScore, openableOnly],
-  )
+    }
+  }, [q, tab])
 
   const jobsQuery = useQuery({ queryKey: ['jobs', filters], queryFn: () => fetchJobs(filters) })
-  const profileQuery = useQuery({ queryKey: ['profile'], queryFn: fetchProfile })
-  const sourcesQuery = useQuery({ queryKey: ['integrations'], queryFn: fetchIntegrations })
+
+  const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
+    await queryClient.invalidateQueries({ queryKey: ['applications'] })
+  }
 
   const discoverMutation = useMutation({
-    mutationFn: () => discoverJobs({ query, limit: 50 }),
+    mutationFn: () =>
+      discoverJobs({
+        query: 'analyst OR business analyst OR data analyst OR python',
+        limit: 50,
+      }),
     onSuccess: async (result) => {
-      const parts = Object.entries(result.per_source || {})
-        .map(([k, v]) => `${k} +${v.created}`)
-        .join(' · ')
-      setMessage(`Discovery: +${result.created} new, ${result.updated} updated. ${parts}`)
-      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
+      setMessage(`Found +${result.created} new · ${result.updated} updated`)
+      await refresh()
     },
     onError: (err: Error) => setMessage(err.message),
   })
 
-  const stateMutation = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'save' | 'dismiss' | 'interested' }) =>
-      updateJobState(id, action),
-    onMutate: async ({ id, action }) => {
-      if (action !== 'dismiss') return
+  const tickMutation = useMutation({
+    mutationFn: ({ id, applied }: { id: string; applied: boolean }) => markJobApplied(id, applied),
+    onMutate: async ({ id, applied }) => {
+      await queryClient.cancelQueries({ queryKey: ['jobs'] })
+      const prev = queryClient.getQueriesData({ queryKey: ['jobs'] })
+      if (tab === 'open' && applied) {
+        queryClient.setQueriesData({ queryKey: ['jobs'] }, (old: Job[] | undefined) =>
+          Array.isArray(old) ? old.filter((j) => j.id !== id) : old,
+        )
+      }
+      if (tab === 'applied' && !applied) {
+        queryClient.setQueriesData({ queryKey: ['jobs'] }, (old: Job[] | undefined) =>
+          Array.isArray(old) ? old.filter((j) => j.id !== id) : old,
+        )
+      }
+      return { prev }
+    },
+    onError: (err: Error, _v, ctx) => {
+      ctx?.prev?.forEach(([key, data]) => queryClient.setQueryData(key, data))
+      setMessage(`Could not update tick: ${err.message}`)
+    },
+    onSuccess: async (_d, vars) => {
+      setMessage(vars.applied ? 'Ticked — Applied' : 'Unticked — back to Open')
+      await refresh()
+    },
+  })
+
+  const dismissMutation = useMutation({
+    mutationFn: (id: string) => updateJobState(id, 'dismiss'),
+    onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: ['jobs'] })
       const prev = queryClient.getQueriesData({ queryKey: ['jobs'] })
       queryClient.setQueriesData({ queryKey: ['jobs'] }, (old: Job[] | undefined) =>
@@ -96,75 +116,78 @@ export function JobsPage() {
       )
       return { prev }
     },
-    onError: (err: Error, _vars, ctx) => {
+    onError: (err: Error, _id, ctx) => {
       ctx?.prev?.forEach(([key, data]) => queryClient.setQueryData(key, data))
       setMessage(`Dismiss failed: ${err.message}`)
     },
-    onSuccess: async (_data, vars) => {
-      if (vars.action === 'dismiss') setMessage('Dismissed — removed from Jobs.')
-      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
+    onSuccess: async () => {
+      setMessage('Skipped')
+      await refresh()
     },
   })
 
-  const [preparingId, setPreparingId] = useState<string | null>(null)
-  const prepareMutation = useMutation({
-    mutationFn: (id: string) => {
-      setPreparingId(id)
-      return prepareApplication(id)
+  const assistMutation = useMutation({
+    mutationFn: async (jobId: string) => {
+      setBusyId(jobId)
+      const app = await prepareApplication(jobId)
+      return createAssistTask(app.id)
     },
     onSuccess: async () => {
-      setMessage('Application prepared — review it under Applications.')
-      setPreparingId(null)
-      await queryClient.invalidateQueries({ queryKey: ['applications'] })
-      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      setBusyId(null)
+      setMessage('Chrome will open on your Mac — fill stops before Submit. Tick ✓ when you applied.')
+      await refresh()
     },
     onError: (err: Error) => {
-      setPreparingId(null)
+      setBusyId(null)
       setMessage(err.message)
     },
   })
 
   const manualMutation = useMutation({
-    mutationFn: (id: string) => {
-      setPreparingId(id)
-      return prepareManualEntry(id)
+    mutationFn: async (jobId: string) => {
+      setBusyId(jobId)
+      return prepareManualEntry(jobId)
     },
     onSuccess: async () => {
-      setPreparingId(null)
-      setMessage('Sent to Applications → Manual entry.')
-      await queryClient.invalidateQueries({ queryKey: ['applications'] })
-      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      navigate('/applications?tab=manual')
+      setBusyId(null)
+      setMessage('Open the listing, apply yourself, then tick ✓ Applied.')
+      await refresh()
     },
     onError: (err: Error) => {
-      setPreparingId(null)
+      setBusyId(null)
       setMessage(err.message)
     },
   })
 
-  const toggleCity = (key: string) => {
-    setCities((prev) => (prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]))
+  const jobs = jobsQuery.data ?? []
+  const setTab = (next: ViewTab) => {
+    if (next === 'open') setSearchParams({})
+    else setSearchParams({ tab: next })
   }
 
-  const continuous = (sourcesQuery.data ?? []).filter(
-    (s) => (s.configuration_json as { continuous?: boolean })?.continuous || s.status === 'Available',
-  )
-  const jobCount = jobsQuery.data?.length ?? 0
-
   return (
-    <section className="space-y-6">
-      <div>
-        <p className="text-sm font-semibold text-[var(--accent)]">
-          Hyderabad + Bangalore · agent-verified · unapplied
-        </p>
-        <h1 className="mt-1 text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
-          Jobs
-        </h1>
-        <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-          Only Hyderabad / Bangalore (Bengaluru) roles the Local agent confirmed active. Other
-          India cities and bare “Remote – India” are excluded. Submitted roles move to Applications.
-        </p>
+    <section className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-[var(--accent)]">
+            Hyderabad + Bangalore
+          </p>
+          <h1 className="mt-1 text-3xl" style={{ fontFamily: 'Fraunces, Georgia, serif' }}>
+            Jobs
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm text-[var(--ink-muted)]">
+            Tick ✓ when you apply. Open a listing or let the Mac agent help fill — everything stays
+            here.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={discoverMutation.isPending}
+          onClick={() => discoverMutation.mutate()}
+        >
+          {discoverMutation.isPending ? 'Finding…' : 'Find more jobs'}
+        </button>
       </div>
 
       {message && (
@@ -173,272 +196,160 @@ export function JobsPage() {
         </p>
       )}
 
-      <div className="panel p-5">
-        <p className="mb-2 text-sm font-semibold">Cities</p>
-        <div className="flex flex-wrap gap-2">
-          {INDIA_CITIES.map((city) => {
-            const on = cities.includes(city.key)
-            return (
-              <label key={city.key} className="city-chip" data-on={on ? 'true' : 'false'}>
-                <input
-                  type="checkbox"
-                  checked={on}
-                  onChange={() => toggleCity(city.key)}
-                />
-                {city.label}
-              </label>
-            )
-          })}
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2">
+        {(
+          [
+            ['open', 'Open'],
+            ['applied', 'Applied ✓'],
+            ['skipped', 'Skipped'],
+          ] as const
+        ).map(([id, label]) => (
           <button
+            key={id}
             type="button"
-            className="btn-secondary"
-            onClick={() => setCities([...DEFAULT_CITIES])}
+            className={tab === id ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => setTab(id)}
           >
-            Both cities
+            {label}
+            {tab === id ? ` (${jobs.length})` : ''}
           </button>
-        </div>
-      </div>
-
-      <div className="panel p-5">
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="min-w-[16rem] flex-1 text-sm">
-            Discovery query
-            <input className="input mt-1" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </label>
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={discoverMutation.isPending}
-            onClick={() => discoverMutation.mutate()}
-          >
-            {discoverMutation.isPending ? 'Running…' : 'Discover across APIs'}
-          </button>
-          <Link to="/portal" className="btn-secondary">
-            Crawl employer boards
-          </Link>
-        </div>
-        <p className="mt-2 text-xs text-[var(--ink-muted)]">
-          Chips below are capability flags — “Available” means the connector can run. Use Discover
-          or Portal crawl to pull jobs. LinkedIn/Naukri stay unavailable by design.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2 text-xs text-[var(--ink-muted)]">
-          {(sourcesQuery.data ?? []).map((src) => (
-            <span
-              key={src.id}
-              title={src.reason}
-              className={[
-                'rounded-full px-2.5 py-1',
-                src.status === 'Available'
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : src.status === 'Unavailable'
-                    ? 'bg-rose-50 text-rose-700'
-                    : 'bg-[var(--saffron-soft)] text-[var(--warn)]',
-              ].join(' ')}
-            >
-              {src.display_name}: {src.status}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-3 panel p-4">
-        <input
-          className="input max-w-xs"
-          placeholder="Search title/company"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-        <select
-          className="input max-w-[12rem]"
-          value={roleSlug}
-          onChange={(e) => setRoleSlug(e.target.value)}
-        >
-          <option value="">All role tracks</option>
-          {(profileQuery.data?.role_profiles ?? []).map((role) => (
-            <option key={role.id} value={role.slug}>
-              {role.name}
-            </option>
-          ))}
-        </select>
-        <select className="input max-w-[10rem]" value={source} onChange={(e) => setSource(e.target.value)}>
-          <option value="">All sources</option>
-          {continuous.map((s) => (
-            <option key={s.source_name} value={s.source_name}>
-              {s.display_name}
-            </option>
-          ))}
-        </select>
-        <select
-          className="input max-w-[9rem]"
-          value={workMode}
-          onChange={(e) => setWorkMode(e.target.value)}
-        >
-          <option value="">Work mode</option>
-          <option value="remote">Remote</option>
-          <option value="hybrid">Hybrid</option>
-          <option value="onsite">On-site</option>
-        </select>
-        <select className="input max-w-[10rem]" value={lpaFit} onChange={(e) => setLpaFit(e.target.value)}>
-          <option value="">LPA fit</option>
-          <option value="match">Match</option>
-          <option value="below_target">Below target</option>
-          <option value="missing_jd">Missing in JD</option>
-        </select>
-        <select
-          className="input max-w-[10rem]"
-          value={userState}
-          onChange={(e) => setUserState(e.target.value)}
-        >
-          <option value="">Any state</option>
-          <option value="interested">Interested</option>
-          <option value="saved">Saved</option>
-          <option value="new">New</option>
-        </select>
-        <select
-          className="input max-w-[10rem]"
-          value={minScore}
-          onChange={(e) => setMinScore(e.target.value)}
-        >
-          <option value="">Any score</option>
-          <option value="55">Strong (55+)</option>
-          <option value="70">Very strong (70+)</option>
-        </select>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={openableOnly}
-            onChange={(e) => setOpenableOnly(e.target.checked)}
-          />
-          Openable URL only
-        </label>
-      </div>
-
-      <p className="text-sm text-[var(--ink-muted)]">
-        Showing <strong className="text-[var(--ink)]">{jobCount}</strong> agent-verified, unapplied
-        India/remote jobs
-        {cities.length
-          ? ` filtered to ${cities.length} city chip(s)`
-          : ' (same scope as dashboard Verified jobs)'}
-        . Tick cities only if you want a tighter list.
-      </p>
-
-      <div className="space-y-3">
-        {(jobsQuery.data ?? []).map((job) => (
-          <JobCard
-            key={job.id}
-            job={job}
-            onState={(action) => stateMutation.mutate({ id: job.id, action })}
-            onPrepare={() => prepareMutation.mutate(job.id)}
-            onManual={() => manualMutation.mutate(job.id)}
-            preparing={preparingId === job.id}
-            dismissing={stateMutation.isPending && stateMutation.variables?.id === job.id}
-          />
         ))}
+      </div>
+
+      <input
+        className="input max-w-md"
+        placeholder="Search title or company"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+
+      <div className="space-y-2">
+        {jobsQuery.isLoading && (
+          <p className="text-sm text-[var(--ink-muted)]">Loading…</p>
+        )}
         {jobsQuery.isError && (
           <p className="text-sm text-[var(--warn)]">{(jobsQuery.error as Error).message}</p>
         )}
-        {!jobsQuery.isLoading && !(jobsQuery.data ?? []).length && (
+        {!jobsQuery.isLoading && !jobs.length && (
           <p className="text-sm text-[var(--ink-muted)]">
-            No verified India/remote jobs yet. Dashboard “Pending agent check” means listings are
-            waiting for Local agent → Queue posting checks. US-only verified roles are hidden from
-            this India feed.
+            {tab === 'applied'
+              ? 'No applied jobs yet — tick ✓ on a role after you apply.'
+              : tab === 'skipped'
+                ? 'Nothing skipped.'
+                : 'No open jobs. Try Find more jobs, or Local agent → Queue posting checks.'}
           </p>
         )}
+        {jobs.map((job) => (
+          <JobRow
+            key={job.id}
+            job={job}
+            applied={tab === 'applied' || job.user_state === 'applied'}
+            busy={busyId === job.id}
+            ticking={tickMutation.isPending && tickMutation.variables?.id === job.id}
+            onTick={(applied) => tickMutation.mutate({ id: job.id, applied })}
+            onDismiss={() => dismissMutation.mutate(job.id)}
+            onAssist={() => assistMutation.mutate(job.id)}
+            onManual={() => manualMutation.mutate(job.id)}
+            showActions={tab === 'open'}
+          />
+        ))}
       </div>
     </section>
   )
 }
 
-function formatPosted(job: Job): string | null {
-  const raw = job.posted_at || job.first_seen_at
-  if (!raw) return null
-  const d = new Date(raw)
-  if (Number.isNaN(d.getTime())) return null
-  const label = job.posted_at ? 'Posted' : 'First seen'
-  return `${label} ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`
-}
-
-function JobCard({
+function JobRow({
   job,
-  onState,
-  onPrepare,
+  applied,
+  busy,
+  ticking,
+  onTick,
+  onDismiss,
+  onAssist,
   onManual,
-  preparing,
-  dismissing,
+  showActions,
 }: {
   job: Job
-  onState: (action: 'save' | 'dismiss' | 'interested') => void
-  onPrepare: () => void
+  applied: boolean
+  busy: boolean
+  ticking: boolean
+  onTick: (applied: boolean) => void
+  onDismiss: () => void
+  onAssist: () => void
   onManual: () => void
-  preparing: boolean
-  dismissing: boolean
+  showActions: boolean
 }) {
-  const posted = formatPosted(job)
   return (
-    <article className="panel p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <Link to={`/jobs/${job.id}`} className="text-lg font-semibold hover:underline">
-            {job.job_title}
-          </Link>
-          <p className="text-sm text-[var(--ink-muted)]">
-            {job.company_name} · {job.location} · {job.work_mode} · {job.source_name}
-          </p>
-        </div>
-        <div className="text-right text-sm">
-          <p className="font-semibold">{job.match_score != null ? `${job.match_score}/100` : '—'}</p>
-          <p className="text-[var(--ink-muted)]">{job.matched_role_name ?? 'No role match'}</p>
-        </div>
-      </div>
-      <div className="mt-3 flex flex-wrap gap-2 text-xs">
-        <Pill>
-          LPA: {job.lpa_min ?? '—'}–{job.lpa_max ?? '—'} ({job.lpa_fit_status ?? 'unknown'})
-        </Pill>
-        {posted && <Pill>{posted}</Pill>}
-        <Pill>{job.user_state}</Pill>
-        <ExternalListingLink
-          href={job.canonical_url}
-          className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 font-medium text-[var(--accent)]"
+    <article className="panel flex gap-3 p-4">
+      <label
+        className={[
+          'mt-0.5 flex h-10 w-10 shrink-0 cursor-pointer flex-col items-center justify-center rounded-xl border text-lg transition',
+          applied
+            ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+            : 'border-[var(--line)] bg-white text-[var(--ink-muted)] hover:border-[var(--accent)]',
+        ].join(' ')}
+        title={applied ? 'Applied — click to untick' : 'Tick when you have applied'}
+      >
+        <input
+          type="checkbox"
+          className="sr-only"
+          checked={applied}
+          disabled={ticking}
+          onChange={(e) => onTick(e.target.checked)}
         />
-      </div>
-      <p className="mt-3 line-clamp-2 text-sm text-[var(--ink-muted)]">
-        {job.match_explanation || job.description_text.slice(0, 180)}
-      </p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" className="btn-primary" disabled={preparing} onClick={onPrepare}>
-          {preparing ? 'Preparing…' : 'Prepare application'}
-        </button>
-        <button type="button" className="btn-secondary" disabled={preparing} onClick={onManual}>
-          Manual entry
-        </button>
-        <button type="button" className="btn-secondary" onClick={() => onState('interested')}>
-          Interested
-        </button>
-        <button type="button" className="btn-secondary" onClick={() => onState('save')}>
-          Save
-        </button>
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={dismissing}
-          onClick={() => onState('dismiss')}
-        >
-          {dismissing ? 'Dismissing…' : 'Dismiss'}
-        </button>
-        <Link to={`/jobs/${job.id}`} className="btn-secondary">
-          Details
-        </Link>
+        <span aria-hidden>{applied ? '✓' : '○'}</span>
+      </label>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <Link to={`/jobs/${job.id}`} className="text-base font-semibold hover:underline">
+              {job.job_title}
+            </Link>
+            <p className="text-sm text-[var(--ink-muted)]">
+              {job.company_name} · {job.location}
+              {job.match_score != null ? ` · ${job.match_score}/100` : ''}
+            </p>
+          </div>
+          <ExternalListingLink href={job.canonical_url} className="btn-secondary shrink-0" />
+        </div>
+
+        {showActions && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy || ticking}
+              onClick={onAssist}
+            >
+              {busy ? 'Starting…' : 'Help me fill'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={busy || ticking}
+              onClick={onManual}
+            >
+              I’ll apply myself
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={ticking}
+              onClick={() => onTick(true)}
+            >
+              Mark applied ✓
+            </button>
+            <button type="button" className="btn-secondary" onClick={onDismiss}>
+              Skip
+            </button>
+          </div>
+        )}
+
+        {applied && (
+          <p className="mt-2 text-xs font-medium text-[var(--accent)]">Applied ✓</p>
+        )}
       </div>
     </article>
-  )
-}
-
-function Pill({ children }: { children: ReactNode }) {
-  return (
-    <span className="rounded-full bg-[var(--paper)] px-2.5 py-1 text-[var(--ink-muted)]">
-      {children}
-    </span>
   )
 }

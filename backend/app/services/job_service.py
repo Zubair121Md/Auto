@@ -345,6 +345,17 @@ def job_stats(db: Session) -> dict[str, Any]:
         )
         .count()
     )
+    applied = (
+        db.query(Job)
+        .filter(
+            Job.user_state == "applied",
+            Job.status != "expired",
+            verified,
+            india_loc,
+            not_placeholder,
+        )
+        .count()
+    )
     strong = (
         db.query(Job)
         .filter(
@@ -383,6 +394,7 @@ def job_stats(db: Session) -> dict[str, Any]:
         "strong_matches": strong,
         "interested": interested,
         "saved": saved,
+        "applied": applied,
         "openable_listings": with_real_url,
         "pending_verify": pending_verify,
         "verified_any": verified_any,
@@ -473,9 +485,11 @@ def list_jobs(
         ~Job.canonical_url.ilike("%example.org%"),
         Job.canonical_url != "about:blank",
     )
-    # Dismissed jobs leave the main feed (unless explicitly filtering user_state=dismissed)
-    if not user_state or user_state.strip().lower() != "dismissed":
+    # Dismissed / applied leave the open feed unless that state is explicitly requested
+    requested_state = (user_state or "").strip().lower()
+    if requested_state not in {"dismissed", "applied"}:
         query = query.filter(Job.user_state != "dismissed")
+        query = query.filter(Job.user_state != "applied")
     if openable_only:
         query = query.filter(
             Job.canonical_url.isnot(None),
@@ -558,10 +572,42 @@ def get_job(db: Session, job_id: UUID) -> Job:
 
 
 def set_job_state(db: Session, job_id: UUID, state: str) -> Job:
-    if state not in {"new", "saved", "dismissed", "interested"}:
+    if state not in {"new", "saved", "dismissed", "interested", "applied"}:
         raise HTTPException(status_code=400, detail="Invalid state")
     job = get_job(db, job_id)
     job.user_state = state
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def mark_job_applied(db: Session, job_id: UUID, *, applied: bool = True) -> Job:
+    """Tick / untick Applied on a job (keeps everything on Jobs — no Applications tab needed)."""
+    from app.models.application import Application
+    from app.services.application_service import prepare_application, update_application
+    from app.services.profile_service import get_or_create_profile
+
+    job = get_job(db, job_id)
+    if applied:
+        app = prepare_application(db, job_id, notes="Marked applied from Jobs tick")
+        if app.status != "SUBMITTED_BY_USER":
+            update_application(db, app.id, status="SUBMITTED_BY_USER")
+        job = get_job(db, job_id)
+        job.user_state = "applied"
+    else:
+        job.user_state = "new"
+        profile = get_or_create_profile(db)
+        app = (
+            db.query(Application)
+            .filter(
+                Application.job_id == job_id,
+                Application.candidate_profile_id == profile.id,
+            )
+            .first()
+        )
+        if app and app.status == "SUBMITTED_BY_USER":
+            app.status = "READY_TO_APPLY"
+            app.applied_at = None
     db.commit()
     db.refresh(job)
     return job

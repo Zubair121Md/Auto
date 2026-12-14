@@ -1,8 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
-import { ApplicationWorkspacePage } from './pages/ApplicationWorkspacePage'
-import { ApplicationsPage } from './pages/ApplicationsPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { JobDetailPage } from './pages/JobDetailPage'
 import { JobsPage } from './pages/JobsPage'
@@ -25,8 +23,9 @@ export default function App() {
             <Route path="jobs/:jobId" element={<JobDetailPage />} />
             <Route path="agent" element={<LocalAgentPage />} />
             <Route path="portal" element={<PortalPage />} />
-            <Route path="applications" element={<ApplicationsPage />} />
-            <Route path="applications/:applicationId" element={<ApplicationWorkspacePage />} />
+            {/* Applications merged into Jobs (tick ✓ Applied) */}
+            <Route path="applications" element={<Navigate to="/jobs?tab=applied" replace />} />
+            <Route path="applications/*" element={<Navigate to="/jobs?tab=applied" replace />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="resume-studio" element={<ResumeStudioPage />} />
             <Route path="settings" element={<SettingsPage />} />

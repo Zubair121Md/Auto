@@ -1,14 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { BrowserAgentStatus } from '../components/BrowserAgentStatus'
-import { discoverJobs, fetchApplications, fetchHealth, fetchJobStats, fetchSettings } from '../lib/api'
+import { discoverJobs, fetchHealth, fetchJobStats, fetchSettings } from '../lib/api'
 
 export function DashboardPage() {
   const queryClient = useQueryClient()
   const health = useQuery({ queryKey: ['health'], queryFn: fetchHealth, refetchInterval: 30_000 })
   const stats = useQuery({ queryKey: ['job-stats'], queryFn: fetchJobStats, refetchInterval: 30_000 })
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings })
-  const apps = useQuery({ queryKey: ['applications'], queryFn: fetchApplications })
 
   const discover = useMutation({
     mutationFn: () =>
@@ -20,14 +19,13 @@ export function DashboardPage() {
     },
   })
 
-  const pendingReview = (apps.data ?? []).filter((a) => a.status === 'USER_REVIEW').length
   const openable = (stats.data as { openable_listings?: number } | undefined)?.openable_listings
 
   return (
     <section className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-medium text-[var(--accent)]">India-first workspace</p>
+          <p className="text-sm font-medium text-[var(--accent)]">Hyd + Bangalore</p>
           <h1
             className="mt-1 text-3xl text-[var(--ink)]"
             style={{ fontFamily: 'Fraunces, Georgia, serif' }}
@@ -35,7 +33,7 @@ export function DashboardPage() {
             Dashboard
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-[var(--ink-muted)]">
-            Click a card to open that list. Discover roles, then prepare → assist → you submit.
+            Find jobs → open or help-fill → tick ✓ when you apply. Everything is under Jobs.
           </p>
         </div>
         <button
@@ -66,12 +64,12 @@ export function DashboardPage() {
         <StatCard
           label="Verified India jobs"
           value={String(stats.data?.jobs_total ?? '—')}
-          to="/jobs?view=all"
+          to="/jobs"
         />
         <StatCard
           label="Strong matches"
           value={String(stats.data?.strong_matches ?? '—')}
-          to="/jobs?view=all&min_score=55"
+          to="/jobs"
         />
         <StatCard
           label="Pending agent check"
@@ -81,41 +79,32 @@ export function DashboardPage() {
         <StatCard
           label="Openable (India)"
           value={String(openable ?? '—')}
-          to="/jobs?view=all&openable=1"
+          to="/jobs"
         />
         <StatCard
-          label="Apps awaiting you"
-          value={String(pendingReview)}
-          to="/applications"
+          label="Applied ✓"
+          value={String((stats.data as { applied?: number } | undefined)?.applied ?? '—')}
+          to="/jobs?tab=applied"
         />
       </div>
       <p className="text-sm text-[var(--ink-muted)]">
-        India-only pipeline: Pending agent check → Local agent verifies → Verified India jobs →
-        auto-queued for form fill → Applications (stop before submit). Worldwide-only listings stay
-        out of this feed.
+        Pipeline: discover → Local agent verifies → Jobs (Open) → tick ✓ Applied when done.
       </p>
 
       <div className="panel p-5 text-sm text-[var(--ink-muted)]">
-        <p className="font-semibold text-[var(--ink)]">How to apply</p>
+        <p className="font-semibold text-[var(--ink)]">How to use</p>
         <ol className="mt-2 list-decimal space-y-1 pl-5">
           <li>
-            <Link className="text-[var(--accent)] underline" to="/jobs?view=all">
+            Open{' '}
+            <Link className="text-[var(--accent)] underline" to="/jobs">
               Jobs
-            </Link>{' '}
-            → pick a role → <strong>Prepare application</strong>
-          </li>
-          <li>
-            <Link className="text-[var(--accent)] underline" to="/applications">
-              Applications
-            </Link>{' '}
-            → Approve → <strong>Assist apply</strong> (Local agent fills)
-          </li>
-          <li>
-            Watch progress under{' '}
-            <Link className="text-[var(--accent)] underline" to="/agent">
-              Local agent
             </Link>
-            , then submit yourself and mark submitted
+          </li>
+          <li>
+            <strong>Help me fill</strong> (Mac Chrome) or <strong>I’ll apply myself</strong>
+          </li>
+          <li>
+            Tick <strong>✓</strong> beside the role when you’ve applied
           </li>
         </ol>
       </div>
