@@ -83,7 +83,19 @@
   }
 
   function answerFor(t, p) {
-    if (/privacy|data protection|i confirm that i have read/.test(t)) return { check: true };
+    if (/right to work|work rights|eligib\w* to work|authori[sz]ed to work|legally (authorized|entitled|eligible)/.test(t))
+      return { select: ["unrestricted work rights", "I am a citizen", "Citizen", "authorized to work", "Yes"] };
+    if (/(have you|did you) (ever |previously )?(worked|been employed) (at|for|with)|current or (former|previous) employee/.test(t))
+      return { select: ["I have not worked", "have not", "Never", "No"] };
+    if (/sms|whatsapp|text message/.test(t)) return { select: ["Yes"] };
+    if (/\bgender\b/.test(t)) return { select: ["Man", "Male"] };
+    if (/\brace\b|ethnicity/.test(t)) return { select: ["Asian - Indian", "Indian", "South Asian", "Asian"] };
+    if (/hispanic|latino/.test(t)) return { select: ["No"] };
+    if (/veteran/.test(t)) return { select: ["I am not a protected veteran", "not a protected veteran", "No"] };
+    if (/disabilit|sexual orientation|transgender/.test(t))
+      return { select: ["I don't wish to answer", "I do not wish to answer", "Prefer not to say", "Decline"] };
+    if (/privacy|data protection|acknowledg|i confirm|consent/.test(t))
+      return { check: true, select: ["Yes", "I acknowledge", "Acknowledge", "I agree", "I confirm", "Accept"] };
     if (/audio or video recording|recording is conducted/.test(t))
       return { select: ["Yes", "I understand", "Agree", "Acknowledge", "Opt in", "Accept"] };
     if (/work sponsorship|require sponsorship/.test(t))
@@ -109,9 +121,9 @@
     if (/publications|google scholar/.test(t))
       return { text: "N/A — no peer-reviewed publications yet." };
     if (/\bschool\b|\buniversity\b|\binstitution\b/.test(t))
-      return { select: ["Vellore Institute of Technology", p.school, "VIT University", "VIT"], text: p.school };
+      return { select: ["Vellore Institute of Technology", p.school, "VIT University", "VIT", "Other"], text: p.school };
     if (/\bdegree\b/.test(t))
-      return { select: [p.degree, "Master", "M.Tech"], text: p.degree };
+      return { select: [p.degree, "Master's Degree", "Master of Technology", "M.Tech", "Master"], text: p.degree };
     if (/\bdiscipline\b|field of study|\bmajor\b/.test(t))
       return { select: [p.discipline, "Computer Science"], text: p.discipline };
     if (/start date month|start month/.test(t))

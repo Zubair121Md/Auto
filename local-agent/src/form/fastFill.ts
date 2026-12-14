@@ -5,7 +5,7 @@
 import type { Page } from "playwright";
 import type { ApplyPacket } from "../api/backendClient.js";
 import { indiaLocalPhone, ruleAnswer } from "./fieldMapper.js";
-import { heuristicAnswer } from "./smartAnswers.js";
+import { choiceCandidates, heuristicAnswer } from "./smartAnswers.js";
 
 type Scanned = {
   id: string;
@@ -131,6 +131,9 @@ function answerFor(f: Scanned, packet: ApplyPacket): { key: string; value: strin
   return ruleAnswer(text, packet);
 }
 
+/** Profile text that must never be typed into a dropdown (e.g. a consent question mentioning "email"). */
+const IDENTITY_KEYS = new Set(["first_name", "last_name", "full_name", "email", "phone", "linkedin", "github", "summary"]);
+
 const sel = (id: string) => `[id="${id.replace(/"/g, '\\"')}"]`;
 
 async function readOptions(page: Page, optSel: string): Promise<string[]> {
@@ -167,7 +170,10 @@ async function waitForMatch(page: Page, id: string, cands: string[], ms: number,
   return { opts, idx: -1 };
 }
 
-async function pickCombo(page: Page, id: string, cands: string[]): Promise<string | null> {
+async function pickCombo(page: Page, id: string, all: string[]): Promise<string | null> {
+  // "Other" is a last resort: only after the real answers were searched for.
+  const cands = all.filter((c) => !/^other$/i.test(c));
+  const fallback = cands.length < all.length;
   const input = page.locator(sel(id));
   const optSel = `[id^="react-select-${id.replace(/"/g, '\\"')}-option-"]`;
   await input.focus({ timeout: 2_000 });
@@ -179,6 +185,13 @@ async function pickCombo(page: Page, id: string, cands: string[]): Promise<strin
       await input.fill(q);
       ({ opts, idx } = await waitForMatch(page, id, cands, 3_000, 400));
       if (idx >= 0) break;
+    }
+  }
+  if (idx < 0 && fallback) {
+    idx = bestOption(opts, ["Other"]);
+    if (idx < 0) {
+      await input.fill("Other");
+      ({ opts, idx } = await waitForMatch(page, id, ["Other"], 3_000, 400));
     }
   }
   if (idx < 0) {
@@ -219,19 +232,23 @@ export async function fastFill(page: Page, packet: ApplyPacket): Promise<FastFil
 
   for (const f of fields) {
     if (f.filled || f.kind === "file" || f.kind === "checkbox" || f.kind === "radio") continue;
-    const ans = answerFor(f, packet);
+    const choice = f.kind === "combo" || f.kind === "select";
+    const preset = choice ? choiceCandidates(f.label) : null;
+    const ans = preset ? { key: "choice", value: preset[0] } : answerFor(f, packet);
     if (!ans?.value || ans.value === "__CHECK__") continue;
+    if (choice && IDENTITY_KEYS.has(ans.key)) continue;
+    const cands = preset || candidatesFor(ans.value, f.label);
     // Optional free text only gets explicit profile data, never guesses.
     if (!f.required && ans.key === "heuristic" && (f.kind === "text" || f.kind === "textarea")) continue;
     const short = f.label.slice(0, 40);
     const started = Date.now();
     try {
       if (f.kind === "combo") {
-        const got = await pickCombo(page, f.id, candidatesFor(ans.value, f.label));
+        const got = await pickCombo(page, f.id, cands);
         if (got) filled.push(`${short}=${got}`);
         else notes.push(`no option for ${short} ≈ ${ans.value}`);
       } else if (f.kind === "select") {
-        const got = await pickNativeSelect(page, f, candidatesFor(ans.value, f.label));
+        const got = await pickNativeSelect(page, f, cands);
         if (got) filled.push(`${short}=${got}`);
         else notes.push(`no option for ${short} ≈ ${ans.value}`);
       } else {
@@ -252,10 +269,11 @@ export async function fastFill(page: Page, packet: ApplyPacket): Promise<FastFil
     if (members.length === 1 && heuristicAnswer(members[0].label, packet) === "__CHECK__") {
       target = members[0];
     } else {
-      const ans = heuristicAnswer(question, packet);
+      const preset = members.length > 1 ? choiceCandidates(question) : null;
+      const ans = preset ? null : heuristicAnswer(question, packet);
       if (ans === "__CHECK__") target = members[0];
-      else if (ans) {
-        const idx = bestOption(members.map((m) => m.label), candidatesFor(ans, question));
+      else if (preset || ans) {
+        const idx = bestOption(members.map((m) => m.label), preset || candidatesFor(ans!, question));
         if (idx >= 0) target = members[idx];
       }
     }

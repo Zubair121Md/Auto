@@ -267,6 +267,37 @@ export function heuristicAnswer(
   return null;
 }
 
+/**
+ * Preferred option texts (in priority order) for common choice questions —
+ * matched whole-word against the real options, so phrasing can be partial.
+ */
+export function choiceCandidates(labelBlob: string): string[] | null {
+  const t = labelBlob.toLowerCase().replace(/\s+/g, " ");
+  if (/right to work|work rights|eligib\w* to work|authori[sz]ed to work|legally (authorized|entitled|eligible)/.test(t))
+    return ["unrestricted work rights", "I am a citizen", "Citizen", "authorized to work", "do not require sponsorship", "Yes"];
+  if (/work sponsorship|require sponsorship|visa sponsorship/.test(t)) return ["No", "I do not", "Will not require"];
+  if (/(have you|did you) (ever |previously )?(worked|been employed) (at|for|with)|current or (former|previous) employee|previously employed (at|by)/.test(t))
+    return ["I have not worked", "have not", "Never", "No"];
+  if (/previously applied|applied (here|to us) before/.test(t)) return ["No"];
+  if (/relative|family member/.test(t) && /work|employ/.test(t)) return ["No"];
+  if (/sms|whatsapp|text message/.test(t)) return ["Yes"];
+  if (/privacy|acknowledg|i confirm|consent|terms and conditions|i agree/.test(t))
+    return ["Yes", "I acknowledge", "Acknowledge", "I agree", "I confirm", "I understand", "Accept"];
+  if (/audio or video recording|recording is conducted/.test(t))
+    return ["Yes", "I understand", "Agree", "Acknowledge", "Opt in", "Accept"];
+  if (/\bgender\b/.test(t)) return ["Man", "Male"];
+  if (/\brace\b|ethnicity|ethnic background/.test(t)) return ["Asian - Indian", "Indian", "South Asian", "Asian"];
+  if (/hispanic|latino/.test(t)) return ["No"];
+  if (/veteran/.test(t)) return ["I am not a protected veteran", "not a protected veteran", "No"];
+  if (/disabilit|sexual orientation|transgender/.test(t))
+    return ["I don't wish to answer", "I do not wish to answer", "Prefer not to say", "Decline"];
+  if (/18 years|age of 18|over 18/.test(t)) return ["Yes"];
+  if (/willing to relocate|open to relocat|work from (the )?office|onsite|hybrid|in-office/.test(t)) return ["Yes"];
+  if (/background (check|verification)/.test(t)) return ["Yes"];
+  if (/non[- ]compete|restrictive covenant/.test(t)) return ["No"];
+  return null;
+}
+
 function monthName(n: number): string {
   const names = [
     "",

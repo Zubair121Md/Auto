@@ -6,7 +6,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from app.integrations.adzuna import AdzunaAdapter
@@ -321,8 +321,8 @@ async def discover_all(db: Session, payload: dict[str, Any] | None = None) -> di
 
             crawl_extra = await _ed.crawl_employer_batch(
                 db,
-                batch_size=min(80, max(25, need // 2)),
-                query=str(payload.get("query") or settings.scheduler_default_query),
+                batch_size=200,
+                query="",
             )
             try:
                 verify_queued += len(
@@ -698,7 +698,11 @@ def list_jobs(
     if min_score is not None:
         query = query.filter(Job.match_score >= min_score)
 
-    jobs = query.order_by(Job.match_score.desc().nullslast(), Job.first_seen_at.desc()).all()
+    # Newest postings first so fresh openings aren't missed; score breaks ties.
+    jobs = query.order_by(
+        func.coalesce(Job.posted_at, Job.first_seen_at).desc(),
+        Job.match_score.desc().nullslast(),
+    ).all()
     if city_keys:
         jobs = [
             j

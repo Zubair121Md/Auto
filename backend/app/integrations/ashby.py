@@ -18,7 +18,10 @@ class AshbyAdapter(JobSourceAdapter):
 
     async def search_jobs(self, search_criteria: dict[str, Any]) -> Iterable[dict]:
         settings = get_settings()
-        await pacer.wait(self.source_name, settings.source_request_gap_seconds)
+        # Employer-board crawls fetch one board per call and pass a short per-board gap.
+        gap = search_criteria.get("gap_seconds")
+        if gap is None:
+            await pacer.wait(self.source_name, settings.source_request_gap_seconds)
         query = (search_criteria.get("query") or "").strip().lower()
         limit = int(search_criteria.get("limit") or 40)
         boards = search_criteria.get("boards") or search_criteria.get("companies") or []
@@ -30,7 +33,10 @@ class AshbyAdapter(JobSourceAdapter):
             for board in boards:
                 if len(jobs) >= limit:
                     break
-                await pacer.wait(self.source_name, max(2.0, settings.source_request_gap_seconds / 2))
+                await pacer.wait(
+                    self.source_name,
+                    gap if gap is not None else max(2.0, settings.source_request_gap_seconds / 2),
+                )
                 url = f"https://api.ashbyhq.com/posting-api/job-board/{board}"
                 try:
                     response = await client.get(url, params={"includeCompensation": "true"})

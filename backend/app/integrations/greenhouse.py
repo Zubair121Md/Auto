@@ -33,7 +33,10 @@ class GreenhouseAdapter(JobSourceAdapter):
 
     async def search_jobs(self, search_criteria: dict[str, Any]) -> Iterable[dict]:
         settings = get_settings()
-        await pacer.wait(self.source_name, settings.source_request_gap_seconds)
+        # Employer-board crawls fetch one board per call and pass a short per-board gap.
+        gap = search_criteria.get("gap_seconds")
+        if gap is None:
+            await pacer.wait(self.source_name, settings.source_request_gap_seconds)
         query = (search_criteria.get("query") or "").strip().lower()
         limit = int(search_criteria.get("limit") or 40)
         boards = search_criteria.get("boards") or DEFAULT_BOARDS
@@ -43,7 +46,10 @@ class GreenhouseAdapter(JobSourceAdapter):
             for board in boards:
                 if len(jobs) >= limit:
                     break
-                await pacer.wait(self.source_name, max(2.0, settings.source_request_gap_seconds / 2))
+                await pacer.wait(
+                    self.source_name,
+                    gap if gap is not None else max(2.0, settings.source_request_gap_seconds / 2),
+                )
                 url = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs"
                 try:
                     response = await client.get(url, params={"content": "true"})
@@ -89,7 +95,7 @@ class GreenhouseAdapter(JobSourceAdapter):
                             "job_title": title,
                             "location": loc or "Unknown",
                             "description_text": desc,
-                            "posted_at": item.get("updated_at"),
+                            "posted_at": item.get("first_published") or item.get("updated_at"),
                             "source_metadata": {
                                 "board": board,
                                 "departments": item.get("departments"),

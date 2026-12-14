@@ -28,7 +28,10 @@ class LeverAdapter(JobSourceAdapter):
 
     async def search_jobs(self, search_criteria: dict[str, Any]) -> Iterable[dict]:
         settings = get_settings()
-        await pacer.wait(self.source_name, settings.source_request_gap_seconds)
+        # Employer-board crawls fetch one board per call and pass a short per-board gap.
+        gap = search_criteria.get("gap_seconds")
+        if gap is None:
+            await pacer.wait(self.source_name, settings.source_request_gap_seconds)
         query = (search_criteria.get("query") or "").strip().lower()
         limit = int(search_criteria.get("limit") or 40)
         companies = search_criteria.get("companies") or DEFAULT_COMPANIES
@@ -38,7 +41,10 @@ class LeverAdapter(JobSourceAdapter):
             for company in companies:
                 if len(jobs) >= limit:
                     break
-                await pacer.wait(self.source_name, max(2.0, settings.source_request_gap_seconds / 2))
+                await pacer.wait(
+                    self.source_name,
+                    gap if gap is not None else max(2.0, settings.source_request_gap_seconds / 2),
+                )
                 url = f"https://api.lever.co/v0/postings/{company}"
                 try:
                     response = await client.get(url, params={"mode": "json"})

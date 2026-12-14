@@ -94,9 +94,9 @@ def _run_employer_crawl() -> None:
         result = asyncio.run(
             employer_discovery.crawl_employer_continuous(
                 db,
-                batch_size=100,
-                max_boards=500,
-                query=settings.scheduler_default_query,
+                batch_size=200,
+                max_boards=2000,
+                query="",
             )
         )
         # Employer crawl already queues India verifies; keep a top-up pass

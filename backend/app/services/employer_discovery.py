@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -25,6 +26,10 @@ from app.utils.india_locations import is_india_eligible_job
 
 
 BATCH_DEFAULT = 25
+# Public ATS job-board APIs only list open postings, so presence there is the live check.
+ATS_API_TYPES = {"greenhouse", "lever", "ashby"}
+BOARD_GAP_SECONDS = 0.3
+FETCH_CONCURRENCY = 4
 
 
 async def crawl_employer_batch(
@@ -60,9 +65,23 @@ async def crawl_employer_batch(
     errors: list[str] = []
     per_board: list[dict[str, Any]] = []
 
-    for board in boards:
+    sem = asyncio.Semaphore(FETCH_CONCURRENCY)
+
+    async def fetch(board: EmployerBoard) -> list[dict] | Exception:
+        async with sem:
+            try:
+                return await _fetch_board(board, query=query, limit=2000)
+            except Exception as exc:  # noqa: BLE001
+                return exc
+
+    fetched = await asyncio.gather(*(fetch(b) for b in boards))
+
+    for board, records in zip(boards, fetched):
         try:
-            records = await _fetch_board(board, query=query, limit=80)
+            if isinstance(records, Exception):
+                raise records
+            if not query and records:
+                _expire_missing(db, board, records)
             # India-only ingest (no Remote-US / bare worldwide remote)
             india_records = [
                 r
@@ -91,8 +110,14 @@ async def crawl_employer_batch(
                 if url and not url.startswith(("http://", "https://")):
                     url = f"https://{url.lstrip('/')}"
                     raw["canonical_url"] = url
-                # Active check (HTTP). Local Playwright verify can deepen this later.
-                if url:
+                if board.ats_type in ATS_API_TYPES:
+                    raw.setdefault("source_metadata", {})
+                    raw["source_metadata"]["active_check"] = {
+                        "active": True,
+                        "reason": "listed_on_ats_api",
+                        "method": "ats_api",
+                    }
+                elif url:
                     alive = await check_posting_active_http(url)
                     raw.setdefault("source_metadata", {})
                     raw["source_metadata"]["active_check"] = alive
@@ -226,31 +251,37 @@ async def crawl_employer_continuous(
     }
 
 
+def _expire_missing(db: Session, board: EmployerBoard, records: list[dict]) -> int:
+    """Mark this board's jobs that are no longer on its public listing as expired."""
+    live = {str(r.get("source_job_id")) for r in records if r.get("source_job_id") is not None}
+    stale = (
+        db.query(Job)
+        .filter(
+            Job.employer_board_id == board.id,
+            Job.status != "expired",
+            Job.user_state != "applied",
+        )
+        .all()
+    )
+    expired = 0
+    for job in stale:
+        if job.source_job_id and str(job.source_job_id) not in live:
+            job.status = "expired"
+            expired += 1
+    return expired
+
+
 async def _fetch_board(
     board: EmployerBoard, *, query: str, limit: int
 ) -> list[dict]:
     ats = board.ats_type
+    criteria = {"query": query, "limit": limit, "gap_seconds": BOARD_GAP_SECONDS}
     if ats == "greenhouse":
-        adapter = GreenhouseAdapter()
-        return list(
-            await adapter.search_jobs(
-                {"query": query, "limit": limit, "boards": [board.board_token]}
-            )
-        )
+        return list(await GreenhouseAdapter().search_jobs({**criteria, "boards": [board.board_token]}))
     if ats == "lever":
-        adapter = LeverAdapter()
-        return list(
-            await adapter.search_jobs(
-                {"query": query, "limit": limit, "companies": [board.board_token]}
-            )
-        )
+        return list(await LeverAdapter().search_jobs({**criteria, "companies": [board.board_token]}))
     if ats == "ashby":
-        adapter = AshbyAdapter()
-        return list(
-            await adapter.search_jobs(
-                {"query": query, "limit": limit, "boards": [board.board_token]}
-            )
-        )
+        return list(await AshbyAdapter().search_jobs({**criteria, "boards": [board.board_token]}))
     if ats in {"rss", "career_xml"}:
         adapter = RssFeedAdapter()
         return list(

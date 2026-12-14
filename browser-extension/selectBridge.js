@@ -54,9 +54,17 @@
   }
 
   const labelOf = (inst, o) => (inst.props.getOptionLabel ? inst.props.getOptionLabel(o) : o.label) || "";
-  const queries = (cands) => cands.filter((c) => c && !/^(other|yes|no)$/i.test(c)).slice(0, 3);
+  const queries = (cands) => cands.filter((c) => c && !/^(yes|no)$/i.test(c)).slice(0, 3);
 
-  async function pick(el, candidates) {
+  async function pick(el, all) {
+    // "Other" is a last resort: only after the real answers were searched for.
+    const candidates = all.filter((c) => !/^other$/i.test(c));
+    const res = await pickFrom(el, candidates);
+    if (res.label || res.error || candidates.length === all.length) return res;
+    return pickFrom(el, ["Other"]);
+  }
+
+  async function pickFrom(el, candidates) {
     let inst = selectInstance(el);
     if (!inst) return { error: "no-instance" };
     const tryPick = (opts) => {

@@ -435,14 +435,12 @@ export async function crawlEmployers(payload: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        batch_size: payload.batch_size ?? 60,
-        query:
-          payload.query ??
-          'analyst OR business analyst OR data analyst OR python OR developer OR junior OR intern',
+        batch_size: payload.batch_size ?? 200,
+        query: payload.query ?? '',
         region: payload.region ?? '',
         ats_type: payload.ats_type ?? '',
         continuous: payload.continuous ?? true,
-        max_boards: payload.max_boards ?? 200,
+        max_boards: payload.max_boards ?? 400,
       }),
     }),
   )

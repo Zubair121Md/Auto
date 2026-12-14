@@ -26,7 +26,7 @@ class EmployerBoardOut(BaseModel):
 
 class EmployerCrawlRequest(BaseModel):
     batch_size: int = Field(default=100, ge=1, le=500)
-    query: str = "analyst OR python OR developer OR business"
+    query: str = ""
     region: str = ""
     ats_type: str = ""
     # Keep crawling back-to-back until max_boards or boards run dry
