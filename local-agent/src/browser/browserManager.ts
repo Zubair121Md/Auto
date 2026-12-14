@@ -15,8 +15,6 @@ export type LaunchOpts = {
 };
 
 function clearProfileLocks(profilePath: string): void {
-  // Stale Singleton* files make Chromium say "Opening in existing browser session"
-  // and leave the user stuck on about:blank.
   for (const name of ["SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile"]) {
     const p = path.join(profilePath, name);
     try {
@@ -28,9 +26,7 @@ function clearProfileLocks(profilePath: string): void {
 }
 
 /**
- * Headed Chromium for assist.
- * Uses a fresh non-persistent browser so we never collide with a locked profile
- * (that bug opened about:blank and never loaded the job).
+ * Headed Chromium for assist only (when you queue Assist).
  */
 export async function launchBrowser(opts: LaunchOpts = {}): Promise<LaunchedBrowser> {
   const headless = opts.headless === true;
@@ -71,17 +67,28 @@ export async function launchBrowser(opts: LaunchOpts = {}): Promise<LaunchedBrow
   return { context, page, profilePath: "(ephemeral-assist)", browser };
 }
 
-/** Lightweight headless browser for fast posting checks (no profile). */
+/**
+ * Verify browser — always headless. Prefer HTTP-only (see VERIFY_USE_BROWSER).
+ * Uses --headless=new so macOS Dock does not flash "Chrome for Testing".
+ */
 export async function launchVerifyBrowser(): Promise<LaunchedBrowser> {
   const browser = await chromium.launch({
     headless: true,
+    args: [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--disable-dev-shm-usage",
+      "--hide-scrollbars",
+      "--mute-audio",
+    ],
   });
   const context = await browser.newContext({
     viewport: { width: 1280, height: 720 },
     userAgent: "ApplyPilotBot/1.0",
   });
   const page = await context.newPage();
-  return { context, page, profilePath: "(ephemeral)", browser };
+  return { context, page, profilePath: "(ephemeral-verify)", browser };
 }
 
 export function normalizeJobUrl(raw: string | undefined | null): string {

@@ -169,6 +169,30 @@ def delete_task(db: Session, task_id: UUID) -> dict[str, str]:
     return {"status": "deleted", "id": str(task_id)}
 
 
+def cancel_queued_assist_tasks(db: Session) -> dict[str, int]:
+    """Drop auto-queued assist tasks so Chrome stops opening on its own."""
+    profile = get_or_create_profile(db)
+    tasks = (
+        db.query(AgentTask)
+        .filter(
+            AgentTask.candidate_profile_id == profile.id,
+            AgentTask.task_type == "assist_apply",
+            AgentTask.status.in_(["queued", "claimed"]),
+        )
+        .all()
+    )
+    n = 0
+    for task in tasks:
+        task.status = "cancelled"
+        task.last_error = "cancelled_auto_queue"
+        task.worker_id = None
+        task.updated_at = datetime.now(timezone.utc)
+        n += 1
+    if n:
+        db.commit()
+    return {"cancelled": n}
+
+
 def claim_next_task(
     db: Session, worker_id: str, *, task_type: Optional[str] = None
 ) -> Optional[AgentTask]:
@@ -614,10 +638,10 @@ def apply_verify_result(db: Session, task_id: UUID, result: dict[str, Any]) -> A
             job.status = "active"
         job.portal_status = job.portal_status or "pending_review"
         db.commit()
-        # Auto: appear in Jobs + Applications unapplied + Local agent apply queue
+        # Appear in Jobs / Applications — do NOT auto-queue browser assist.
+        # Chrome was opening randomly whenever verify finished; user queues fill explicitly.
         try:
-            app = prepare_application(db, job.id, notes="Auto-queued after India verify")
-            create_assist_task(db, app.id)
+            prepare_application(db, job.id, notes="Ready after India verify — queue Assist when you want")
         except Exception:  # noqa: BLE001
             pass
         db.refresh(task)

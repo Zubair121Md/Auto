@@ -176,6 +176,12 @@ def reclaim_stale(db: Session = Depends(get_db)):
     return {"reclaimed": n}
 
 
+@router.post("/tasks/cancel-queued-assist")
+def cancel_queued_assist(db: Session = Depends(get_db)):
+    """Stop Chrome from picking up leftover auto-queued fill tasks."""
+    return agent_service.cancel_queued_assist_tasks(db)
+
+
 @router.post("/tasks/{task_id}/verify-result", response_model=AgentTaskOut)
 def verify_result(
     task_id: UUID, payload: VerifyResultRequest, db: Session = Depends(get_db)

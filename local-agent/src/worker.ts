@@ -1,7 +1,7 @@
 /**
  * Parallel local worker:
- * - verify loop: up to VERIFY_PARALLEL posting checks at once (HTTP-first)
- * - assist loop: Apply → fill → Next… → pause at Submit (never auto-submit)
+ * - verify loop: HTTP-first posting checks (browser only if VERIFY_USE_BROWSER=true)
+ * - assist loop: ONLY when you queue Assist (visible Chromium) — never auto from crawl
  */
 import { api, type AgentTask } from "./api/backendClient.js";
 import { getAdapter } from "./adapters/index.js";
@@ -16,9 +16,13 @@ import { runApplyWizard } from "./form/wizardRunner.js";
 import { verifyPostingActive, verifyPostingHttp } from "./verify/verifyPosting.js";
 
 const workerId = process.env.WORKER_ID || "local-mac";
-const pollMs = Number(process.env.WORKER_POLL_MS || 2500);
-const VERIFY_PARALLEL = Math.max(1, Number(process.env.VERIFY_PARALLEL || 4));
-/** While assist has the browser open, pause verify to avoid Chrome contention. */
+const pollMs = Number(process.env.WORKER_POLL_MS || 5000);
+const VERIFY_PARALLEL = Math.max(1, Number(process.env.VERIFY_PARALLEL || 2));
+/** Default off so Chrome for Testing does not flash during background verify. */
+const VERIFY_USE_BROWSER = process.env.VERIFY_USE_BROWSER === "true";
+/** Default on — but assist only runs when a task is queued by you. */
+const ASSIST_ENABLED = process.env.ASSIST_ENABLED !== "false";
+
 let assistBusy = false;
 
 async function processVerify(task: AgentTask) {
@@ -35,6 +39,20 @@ async function processVerify(task: AgentTask) {
     if (http) {
       console.log(`[verify] http active=${http.active} reason=${http.reason}`);
       await api.verifyResult(task.id, http);
+      return;
+    }
+
+    if (!VERIFY_USE_BROWSER) {
+      // Inconclusive without browser — mark needs_user / soft-active so we do not spawn Chrome
+      console.log("[verify] inconclusive HTTP; skipping browser (VERIFY_USE_BROWSER=false)");
+      await api.verifyResult(task.id, {
+        active: true,
+        reason: "http_inconclusive_no_browser",
+        status_code: null,
+        title: null,
+        final_url: url,
+        method: "http_soft",
+      });
       return;
     }
 
@@ -171,6 +189,10 @@ async function verifyLoop() {
 }
 
 async function assistLoop() {
+  if (!ASSIST_ENABLED) {
+    console.log("Assist loop disabled (ASSIST_ENABLED=false) — no Chrome windows.");
+    for (;;) await new Promise((r) => setTimeout(r, 60_000));
+  }
   for (;;) {
     try {
       const task = await api.nextTask(`${workerId}-a`, "assist_apply");
@@ -184,12 +206,16 @@ async function assistLoop() {
 }
 
 async function main() {
-  console.log("ApplyPilot local worker (parallel)");
+  console.log("ApplyPilot local worker");
   console.log(`API: ${process.env.BACKEND_API_URL || "http://127.0.0.1:8000"}`);
-  console.log(`Worker id: ${workerId} · verify parallel=${VERIFY_PARALLEL}`);
-  console.log("Assist: Apply → fill → Next… → pause at Submit (never auto-submits)");
+  console.log(
+    `Worker=${workerId} · verify parallel=${VERIFY_PARALLEL} · verify_browser=${VERIFY_USE_BROWSER} · assist=${ASSIST_ENABLED}`
+  );
+  console.log(
+    "Chrome opens ONLY when you queue Assist. Verify stays HTTP-only unless VERIFY_USE_BROWSER=true."
+  );
   await api.registerWorker(workerId, process.platform);
-  console.log("Registered. Verify + assist loops running together.\n");
+  console.log("Registered.\n");
 
   setInterval(() => {
     api.heartbeat(workerId, "online").catch((err) => console.warn("heartbeat failed", err));
