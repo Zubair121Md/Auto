@@ -71,10 +71,23 @@ def prefer_greenhouse_job_url(
 
 def extract_greenhouse_ids(url: str) -> tuple[Optional[str], Optional[str]]:
     """Return (board, job_id) if parseable."""
-    m = _GH_JOB.search(url or "")
+    raw = (url or "").replace("&amp;", "&")
+    m = _GH_JOB.search(raw)
     if m:
         return m.group(1).lower(), m.group(2)
-    m2 = _GH_JID.search(url or "")
+    m_emb = _GH_EMBED.search(raw)
+    if m_emb:
+        return m_emb.group(1).lower(), m_emb.group(2)
+    # query for= + token=
+    try:
+        from urllib.parse import parse_qs, urlparse
+
+        q = parse_qs(urlparse(raw).query)
+        if q.get("for") and (q.get("token") or q.get("gh_jid")):
+            return q["for"][0].lower(), (q.get("token") or q.get("gh_jid"))[0]
+    except Exception:  # noqa: BLE001
+        pass
+    m2 = _GH_JID.search(raw)
     if m2:
         return None, m2.group(1)
     return None, None
