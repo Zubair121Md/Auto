@@ -4,7 +4,8 @@
  * - assist loop: ONLY when you queue Assist (visible Chrome) — never auto from crawl
  * - /assist wake on :8787 opens Chrome immediately (no poll wait)
  */
-import { api, type AgentTask } from "./api/backendClient.js";
+import { api, type AgentTask, type ApplyPacket } from "./api/backendClient.js";
+import { directPacket, refreshPacketCache, saveCachedPacket, type DirectJob } from "./packetCache.js";
 import { getAdapter } from "./adapters/index.js";
 import { registerAssistWake } from "./assistWake.js";
 import {
@@ -29,7 +30,7 @@ let assistBusy = false;
 let assistKick: (() => void) | null = null;
 
 function waitAssistIdle(ms: number): Promise<void> {
-  return new Promise((resolve) => {
+  return new Promise<void>((resolve) => {
     if (assistKick) {
       const prev = assistKick;
       assistKick = () => {
@@ -95,61 +96,52 @@ async function processVerify(task: AgentTask) {
   }
 }
 
-async function processAssist(task: AgentTask) {
+/** Backend status calls never block the browser — Render can take minutes when cold. */
+function report(taskId: string | undefined, body: Parameters<typeof api.updateTask>[1]) {
+  if (taskId) void api.updateTask(taskId, body).catch((err) => console.warn("[assist] status update failed", String(err).slice(0, 120)));
+}
+
+async function runAssist(packet: ApplyPacket, taskId?: string) {
   await withAssistLock(async () => {
     assistBusy = true;
     let context: Awaited<ReturnType<typeof launchBrowser>>["context"] | undefined;
     let browser: Awaited<ReturnType<typeof launchBrowser>>["browser"];
+    const t0 = Date.now();
+    const since = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
     try {
-      const packet = task.payload_json;
-      const rawUrl =
-        packet.job?.canonical_url ||
-        packet.canonical_url ||
-        (packet as { open_form_url?: string }).open_form_url ||
-        "";
+      const p = packet as ApplyPacket & { canonical_url?: string; open_form_url?: string; job_title?: string; company_name?: string };
+      const rawUrl = p.job?.canonical_url || p.canonical_url || p.open_form_url || "";
       const url = normalizeJobUrl(rawUrl);
       if (!url) {
-        await api.updateTask(task.id, {
-          status: "failed",
-          error: `missing/invalid url: ${rawUrl || "(empty)"}`,
-        }).catch(() => undefined);
+        report(taskId, { status: "failed", error: `missing/invalid url: ${rawUrl || "(empty)"}` });
         return;
       }
-      console.log(
-        `\n[assist] ${packet.job?.title || packet.job_title} @ ${packet.job?.company || packet.company_name}`
-      );
+      console.log(`\n[assist] ${p.job?.title || p.job_title} @ ${p.job?.company || p.company_name}${taskId ? "" : " (direct)"}`);
       console.log(`[assist] URL: ${url}`);
-      await api.updateTask(task.id, { status: "running" });
-      await api.heartbeat(workerId, "busy", { task_id: task.id, task_type: "assist_apply" });
+      report(taskId, { status: "running" });
+      void api.heartbeat(workerId, "busy", { task_id: taskId, task_type: "assist_apply" }).catch(() => undefined);
 
       const adapter = getAdapter(url);
-      console.log(`ATS adapter: ${adapter.kind}`);
-
       const launched = await launchBrowser({ headless: false });
       context = launched.context;
       browser = launched.browser;
       const { page } = launched;
+      focusAssistBrowser();
+      console.log(`[assist] Chrome up ${since()}`);
 
       await openUrl(page, url);
-      focusAssistBrowser();
-      const wizard = await runApplyWizard(page, packet as never, adapter);
+      console.log(`[assist] page loaded ${since()}`);
+      const wizard = await runApplyWizard(page, packet, adapter);
       focusAssistBrowser();
 
-      console.log(`[wizard] paused_at=${wizard.paused_at} steps=${wizard.steps}`);
-      console.log("Filled:", wizard.filled);
+      console.log(`[assist] filled ${wizard.filled.length} fields in ${since()} · paused_at=${wizard.paused_at}`);
       if (wizard.notes.length) console.log("Notes:", wizard.notes.slice(0, 20));
 
       const endPage = wizard.activePage && !wizard.activePage.isClosed() ? wizard.activePage : page;
-      const finalUrl =
-        normalizeJobUrl(!endPage.isClosed() ? endPage.url() : "") || url;
+      const finalUrl = normalizeJobUrl(!endPage.isClosed() ? endPage.url() : "") || url;
+      const ok = wizard.filled.length > 0 && wizard.paused_at === "submit" && wizard.form_opened;
 
-      const ok =
-        wizard.filled.length > 0 &&
-        wizard.paused_at === "submit" &&
-        wizard.form_opened;
-
-      // One status update — then free the lock so the next Help fill can open Chrome
-      await api.updateTask(task.id, {
+      report(taskId, {
         status: ok ? "awaiting_approval" : "needs_user",
         result: {
           ats: adapter.kind,
@@ -163,11 +155,7 @@ async function processAssist(task: AgentTask) {
           form_opened: wizard.form_opened,
           message: wizard.message,
         },
-        error: ok
-          ? undefined
-          : wizard.paused_at === "no_form"
-            ? "apply_form_not_opened"
-            : "needs_manual_fields",
+        error: ok ? undefined : wizard.paused_at === "no_form" ? "apply_form_not_opened" : "needs_manual_fields",
       });
       console.log(
         ok
@@ -175,30 +163,41 @@ async function processAssist(task: AgentTask) {
           : "*** NEEDS YOU — finish fields in Chrome, Submit, tick ✓ Applied once ***"
       );
 
-      // Do NOT block the assist lock waiting for close — that prevented the next Chrome open
+      // Free the lock now; mark done when the window closes (or after 45 min).
       const ctx = context;
       const br = browser;
-      void (async () => {
-        await new Promise<void>((resolve) => {
-          const done = () => resolve();
-          ctx?.on("close", done);
-          br?.on("disconnected", done);
-          // Auto-release after 45 min so we never leak forever
-          setTimeout(done, 45 * 60_000);
-        });
-        await api.updateTask(task.id, { status: "done" }).catch(() => undefined);
-      })();
+      void new Promise<void>((resolve) => {
+        ctx?.on("close", () => resolve());
+        br?.on("disconnected", () => resolve());
+        setTimeout(resolve, 45 * 60_000);
+      }).then(() => report(taskId, { status: "done" }));
     } catch (err) {
       console.error("[assist] error (continuing):", err);
-      await api.updateTask(task.id, { status: "failed", error: String(err) }).catch(() => undefined);
+      report(taskId, { status: "failed", error: String(err) });
       await context?.close().catch(() => undefined);
       await browser?.close().catch(() => undefined);
     } finally {
       assistBusy = false;
-      await api.heartbeat(workerId, "online", {}).catch(() => undefined);
+      void api.heartbeat(workerId, "online", {}).catch(() => undefined);
       kickAssistLoop();
     }
   });
+}
+
+async function processAssist(task: AgentTask) {
+  void saveCachedPacket(task.payload_json).catch(() => undefined);
+  await runAssist(task.payload_json, task.id);
+}
+
+async function startDirectAssist(job: DirectJob): Promise<boolean> {
+  if (!ASSIST_ENABLED) return false;
+  const packet = await directPacket(job);
+  if (!packet) {
+    console.warn("[assist] no cached profile yet — falling back to backend task");
+    return false;
+  }
+  void runAssist(packet);
+  return true;
 }
 
 async function claimAssistNow(): Promise<boolean> {
@@ -241,10 +240,12 @@ async function assistLoop() {
     console.log("Assist loop disabled (ASSIST_ENABLED=false) — no Chrome windows.");
     for (;;) await new Promise((r) => setTimeout(r, 60_000));
   }
-  registerAssistWake(() => {
-    console.log("[assist] wake received — claiming now");
+  registerAssistWake(async (job) => {
+    console.log(`[assist] wake received${job ? ` — direct ${job.canonical_url}` : " — claiming now"}`);
+    if (job && (await startDirectAssist(job))) return true;
     kickAssistLoop();
     void claimAssistNow();
+    return false;
   });
 
   for (;;) {
@@ -275,8 +276,15 @@ async function main() {
   );
   const { startFmServer } = await import("./fmServer.js");
   startFmServer();
-  await api.registerWorker(workerId, process.platform);
-  console.log("Registered.\n");
+  void api
+    .registerWorker(workerId, process.platform)
+    .then(() => console.log("Registered.\n"))
+    .catch((err) => console.warn("register failed (will keep running)", String(err).slice(0, 120)));
+
+  const refreshCache = () =>
+    refreshPacketCache().then((ok) => console.log(ok ? "[cache] profile packet refreshed" : "[cache] refresh skipped"));
+  void refreshCache();
+  setInterval(refreshCache, 30 * 60_000);
 
   setInterval(() => {
     api.heartbeat(workerId, "online").catch((err) => console.warn("heartbeat failed", err));

@@ -26,6 +26,11 @@ async function injectTab(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
+      files: ["selectBridge.js"],
+      world: "MAIN",
+    });
+    await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
       files: ["autofill.js", "content.js"],
     });
   } catch (err) {

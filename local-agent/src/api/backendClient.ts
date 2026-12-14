@@ -132,6 +132,7 @@ export const api = {
       status_code?: number | null;
       title?: string | null;
       final_url?: string | null;
+      method?: string;
     }
   ) =>
     json<AgentTask>(`/api/v1/agent/tasks/${taskId}/verify-result`, {

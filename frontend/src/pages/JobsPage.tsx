@@ -151,9 +151,9 @@ export function JobsPage() {
   })
 
   const assistMutation = useMutation({
-    mutationFn: async (jobId: string) => {
-      setBusyId(jobId)
-      return startAssistApply(jobId)
+    mutationFn: async (job: Job) => {
+      setBusyId(job.id)
+      return startAssistApply(job.id, job)
     },
     onSuccess: async (res) => {
       setBusyId(null)
@@ -277,7 +277,7 @@ export function JobsPage() {
             onDismiss={() => dismissMutation.mutate(job.id)}
             onAssist={() => {
               linkJobContext(job)
-              assistMutation.mutate(job.id)
+              assistMutation.mutate(job)
               openFmAssist()
             }}
             onManual={() => {

@@ -1,12 +1,4 @@
 import type { ApplyPacket } from "../api/backendClient.js";
-import type { DetectedField } from "./fieldDetector.js";
-import { heuristicAnswer } from "./smartAnswers.js";
-
-export type MappedValue = {
-  field: DetectedField;
-  key: string;
-  value: string;
-};
 
 type Rule = { key: string; patterns: RegExp[]; from: (p: ApplyPacket) => string };
 
@@ -149,61 +141,14 @@ const RULES: Rule[] = [
   },
 ];
 
-function blob(field: DetectedField): string {
-  return [
-    field.label,
-    field.name,
-    field.id,
-    field.placeholder,
-    field.autocomplete,
-    field.type,
-  ]
-    .join(" ")
-    .toLowerCase();
-}
-
-/** Map detected fields → candidate values (profile / resume hints). */
-export function mapFieldsToValues(
-  fields: DetectedField[],
-  packet: ApplyPacket
-): MappedValue[] {
-  const usedKeys = new Set<string>();
-  const out: MappedValue[] = [];
-
-  for (const field of fields) {
-    const isCountrySelect = field.tag === "select" && /country/i.test(`${field.label} ${field.name}`);
-    if (field.value?.trim() && !isCountrySelect) continue;
-    if (field.type === "file") continue;
-    // checkboxes/radios handled in fill layer via heuristics
-
-    const text = blob(field);
-    let matched = false;
-    for (const rule of RULES) {
-      if (usedKeys.has(rule.key) && rule.key !== "summary") continue;
-      if (
-        /name|city/.test(rule.key) &&
-        /company|employer|school|university|reference|\?/.test(field.label.toLowerCase()) &&
-        rule.key !== "school"
-      ) {
-        continue;
-      }
-      if (!rule.patterns.some((re) => re.test(text))) continue;
-      const value = (rule.from(packet) || "").trim();
-      if (!value) continue;
-      out.push({ field, key: rule.key, value });
-      usedKeys.add(rule.key);
-      matched = true;
-      break;
-    }
-
-    if (!matched) {
-      const h = heuristicAnswer(`${field.label} ${field.name} ${field.placeholder}`, packet);
-      if (h && h !== "__CHECK__") {
-        out.push({ field, key: `heuristic:${field.label.slice(0, 40)}`, value: h });
-      } else if (h === "__CHECK__") {
-        out.push({ field, key: "privacy_check", value: "__CHECK__" });
-      }
-    }
+/** First profile rule matching a label blob (lower-cased inside). */
+export function ruleAnswer(text: string, packet: ApplyPacket): { key: string; value: string } | null {
+  const t = text.toLowerCase();
+  for (const rule of RULES) {
+    if (/name|city/.test(rule.key) && /company|employer|school|university|reference|\?/.test(t)) continue;
+    if (!rule.patterns.some((re) => re.test(t))) continue;
+    const value = (rule.from(packet) || "").trim();
+    if (value) return { key: rule.key, value };
   }
-  return out;
+  return null;
 }

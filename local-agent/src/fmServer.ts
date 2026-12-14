@@ -5,6 +5,7 @@
 import http from "node:http";
 import { appleFmSuggest } from "./ai/appleFm.js";
 import { wakeAssist } from "./assistWake.js";
+import type { DirectJob } from "./packetCache.js";
 
 const PORT = Number(process.env.FM_PORT || 8787);
 
@@ -36,18 +37,19 @@ export function startFmServer(): http.Server {
     if (req.method === "POST" && (req.url === "/assist" || req.url === "/assist/wake")) {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
-      let body: { task_id?: string; application_id?: string } = {};
+      let body: { task_id?: string; application_id?: string; job?: DirectJob } = {};
       try {
         body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
       } catch {
         body = {};
       }
-      wakeAssist();
+      const direct = await wakeAssist(body.job?.canonical_url ? body.job : undefined);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           ok: true,
           woken: true,
+          direct,
           task_id: body.task_id || null,
           application_id: body.application_id || null,
         })

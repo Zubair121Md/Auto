@@ -1,9 +1,15 @@
 {
   "manifest_version": 3,
   "name": "ApplyPilot FM Assist",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "FM chat + Greenhouse react-select autofill (iframes included).",
-  "permissions": ["storage", "activeTab", "scripting", "tabs", "webNavigation"],
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "tabs",
+    "webNavigation"
+  ],
   "host_permissions": [
     "http://127.0.0.1:8787/*",
     "http://127.0.0.1:8000/*",
@@ -24,8 +30,25 @@
         "https://*/*",
         "http://*/*"
       ],
-      "js": ["autofill.js", "content.js"],
-      "css": ["content.css"],
+      "js": [
+        "selectBridge.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*/*",
+        "http://*/*"
+      ],
+      "js": [
+        "autofill.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
       "run_at": "document_idle",
       "all_frames": true,
       "match_about_blank": true
@@ -37,8 +60,13 @@
         "*://*.greenhouse.io/*",
         "*://boards.eu.greenhouse.io/*"
       ],
-      "js": ["autofill.js", "content.js"],
-      "css": ["content.css"],
+      "js": [
+        "autofill.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
       "run_at": "document_start",
       "all_frames": true
     }

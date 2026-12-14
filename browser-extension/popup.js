@@ -44,6 +44,11 @@ reinject.addEventListener("click", async () => {
     });
     await chrome.scripting.executeScript({
       target: { tabId: tab.id, allFrames: true },
+      files: ["selectBridge.js"],
+      world: "MAIN",
+    });
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
       files: ["autofill.js", "content.js"],
     });
     chrome.tabs.sendMessage(tab.id, { type: "ap-force-show" });

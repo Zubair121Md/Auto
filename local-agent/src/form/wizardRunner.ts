@@ -21,130 +21,77 @@ export type WizardResult = {
 
 const MAX_STEPS = 10;
 
-const NEXT_SELECTORS = [
-  'button:has-text("Next")',
-  'button:has-text("Continue")',
-  'button:has-text("Save and Continue")',
-  'button:has-text("Save & Continue")',
-  'button:has-text("Save and continue")',
-  'a:has-text("Next")',
-  'a:has-text("Continue")',
-  '[data-testid*="next" i]',
-  '[data-automation-id*="next" i]',
-  'button[aria-label*="Next" i]',
-  'button[aria-label*="Continue" i]',
-];
+const phaseStart = Date.now();
+const phase = (label: string) => {
+  if (process.env.FILL_TIMING) console.log(`[wizard] +${Date.now() - phaseStart}ms ${label}`);
+};
 
-const SUBMIT_SELECTORS = [
-  'button:has-text("Submit Application")',
-  'button:has-text("Submit application")',
-  'button:has-text("Submit")',
-  'input[type="submit"][value*="Submit" i]',
-  'button:has-text("Send Application")',
-  'button:has-text("Finish")',
-  'button:has-text("Complete Application")',
-  '[data-testid*="submit" i]',
-  '[data-automation-id*="submit" i]',
-];
+/** One in-page pass that tags the first visible Next and Submit buttons with data-ap-btn. */
+const BUTTON_SCAN = `(() => {
+  var norm = function (s) { return String(s || "").replace(/\\s+/g, " ").trim().toLowerCase(); };
+  var isSubmit = function (t) { return /^(submit|send)( application)?$|^finish$|complete application/.test(t); };
+  var isNext = function (t) { return !isSubmit(t) && /^(next|continue|save and continue|save & continue|review|proceed|save)$/.test(t); };
+  document.querySelectorAll("[data-ap-btn]").forEach(function (e) { e.removeAttribute("data-ap-btn"); });
+  var res = { next: false, submit: false };
+  document.querySelectorAll("button, input[type=submit], a[role=button], a").forEach(function (el) {
+    if (el.disabled) return;
+    var r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return;
+    var t = norm(el.innerText || el.value || el.getAttribute("aria-label"));
+    if (!res.next && isNext(t)) { el.setAttribute("data-ap-btn", "next"); res.next = true; }
+    else if (!res.submit && isSubmit(t)) { el.setAttribute("data-ap-btn", "submit"); res.submit = true; }
+  });
+  return res;
+})()`;
 
-function looksLikeSubmitLabel(text: string): boolean {
-  const t = text.replace(/\s+/g, " ").trim().toLowerCase();
-  if (!t) return false;
-  if (/^submit(\s+application)?$/.test(t)) return true;
-  if (/^send(\s+application)?$/.test(t)) return true;
-  if (/^finish$/.test(t)) return true;
-  if (/complete application/.test(t)) return true;
-  return false;
-}
-
-function looksLikeNextLabel(text: string): boolean {
-  const t = text.replace(/\s+/g, " ").trim().toLowerCase();
-  if (!t || looksLikeSubmitLabel(t)) return false;
-  return /^(next|continue|save and continue|save & continue|review|proceed|save)$/.test(t);
-}
-
-async function visibleCount(page: Page, selectors: string[]): Promise<number> {
-  if (page.isClosed()) return 0;
-  let n = 0;
-  for (const sel of selectors) {
-    const loc = page.locator(sel);
-    const c = await loc.count().catch(() => 0);
-    for (let i = 0; i < c; i++) {
-      if (await loc.nth(i).isVisible().catch(() => false)) n += 1;
-    }
-  }
-  return n;
-}
-
-async function findVisibleButton(
-  page: Page,
-  selectors: string[],
-  predicate: (text: string) => boolean
-) {
-  if (page.isClosed()) return null;
-  for (const sel of selectors) {
-    const loc = page.locator(sel);
-    const c = await loc.count().catch(() => 0);
-    for (let i = 0; i < Math.min(c, 8); i++) {
-      const btn = loc.nth(i);
-      if (!(await btn.isVisible().catch(() => false))) continue;
-      if (!(await btn.isEnabled().catch(() => false))) continue;
-      const text =
-        ((await btn.innerText().catch(() => "")) ||
-          (await btn.getAttribute("value")) ||
-          (await btn.getAttribute("aria-label")) ||
-          "").trim();
-      if (predicate(text)) return btn;
-    }
-  }
-  const all = page.locator('button:visible, input[type="submit"]:visible, a[role="button"]:visible');
-  const total = await all.count().catch(() => 0);
-  for (let i = 0; i < Math.min(total, 30); i++) {
-    const btn = all.nth(i);
-    if (!(await btn.isEnabled().catch(() => false))) continue;
-    const text =
-      ((await btn.innerText().catch(() => "")) ||
-        (await btn.getAttribute("value")) ||
-        (await btn.getAttribute("aria-label")) ||
-        "").trim();
-    if (predicate(text)) return btn;
-  }
-  return null;
-}
-
-async function hasSubmitReady(page: Page): Promise<boolean> {
-  const submit = await findVisibleButton(page, SUBMIT_SELECTORS, looksLikeSubmitLabel);
-  if (!submit) return false;
-  const next = await findVisibleButton(page, NEXT_SELECTORS, looksLikeNextLabel);
-  return !next;
+async function scanButtons(page: Page): Promise<{ next: boolean; submit: boolean }> {
+  if (page.isClosed()) return { next: false, submit: false };
+  return (await page.evaluate(BUTTON_SCAN).catch(() => ({ next: false, submit: false }))) as {
+    next: boolean;
+    submit: boolean;
+  };
 }
 
 async function clickNext(page: Page): Promise<boolean> {
-  const next = await findVisibleButton(page, NEXT_SELECTORS, looksLikeNextLabel);
-  if (!next) return false;
+  const next = page.locator('[data-ap-btn="next"]').first();
+  if (!(await next.count().catch(() => 0))) return false;
   const label = ((await next.innerText().catch(() => "")) || "Next").trim();
   console.log(`[wizard] Clicking “${label}”…`);
   await Promise.all([
     page.waitForLoadState("domcontentloaded", { timeout: 12_000 }).catch(() => undefined),
     next.click({ timeout: 8_000 }),
   ]);
-  if (!page.isClosed()) await page.waitForTimeout(400).catch(() => undefined);
   return true;
 }
 
 async function highlightSubmit(page: Page): Promise<void> {
-  if (page.isClosed()) return;
-  const submit = await findVisibleButton(page, SUBMIT_SELECTORS, looksLikeSubmitLabel);
-  if (!submit) return;
-  await submit.scrollIntoViewIfNeeded().catch(() => undefined);
-  await submit
+  if (page.isClosed() || !(await scanButtons(page)).submit) return;
+  await page
+    .locator('[data-ap-btn="submit"]')
+    .first()
     .evaluate(`(el) => {
       el.style.outline = "3px solid #e11d48";
       el.style.outlineOffset = "4px";
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.scrollIntoView({ block: "center" });
     }`)
     .catch(() => undefined);
   console.log("[wizard] Submit highlighted — your turn to review & click Submit.");
+}
+
+/** SSR React pages (Greenhouse/Remix, Next) wipe inputs typed before hydration. */
+async function waitForHydration(page: Page): Promise<void> {
+  const ssr = await page
+    .evaluate(`!!(window.__remixContext || window.__NEXT_DATA__ || window.__reactRouterContext)`)
+    .catch(() => false);
+  if (!ssr) return;
+  await page
+    .waitForFunction(
+      `(() => { var e = document.querySelector("input:not([type=hidden]), textarea");
+        return !!e && Object.keys(e).some(function (k) { return k.indexOf("__react") === 0; }); })()`,
+      null,
+      { timeout: 5_000 }
+    )
+    .catch(() => undefined);
 }
 
 async function tryUploadResume(page: Page, packet: ApplyPacket): Promise<string[]> {
@@ -169,24 +116,19 @@ async function tryUploadResume(page: Page, packet: ApplyPacket): Promise<string[
   });
   if (!filePath) return filled;
 
-  const inputs = page.locator('input[type="file"]');
-  const count = await inputs.count().catch(() => 0);
-  for (let i = 0; i < Math.min(count, 3); i++) {
-    try {
-      await inputs.nth(i).setInputFiles(filePath);
-      filled.push(`resume:${path.basename(filePath)}`);
-      console.log(`[wizard] Uploaded resume → ${path.basename(filePath)}`);
-      // Greenhouse validates after async upload UI updates
-      await page.waitForTimeout(1200).catch(() => undefined);
-      await page
-        .locator("text=/Zubair|Resume|CV|pdf/i")
-        .first()
-        .waitFor({ timeout: 5_000 })
-        .catch(() => undefined);
-      break;
-    } catch {
-      /* try next */
-    }
+  const preferred = page.locator('input[type="file"]#resume, input[type="file"][name*="resume" i]').first();
+  const target = (await preferred.count().catch(() => 0))
+    ? preferred
+    : page.locator('input[type="file"]:not([id*="cover" i]):not([name*="cover" i])').first();
+  if (!(await target.count().catch(() => 0))) return filled;
+  const already = await target.evaluate(`(el) => !!(el.files && el.files.length)`).catch(() => false);
+  if (already) return filled;
+  try {
+    await target.setInputFiles(filePath);
+    filled.push(`resume:${path.basename(filePath)}`);
+    console.log(`[wizard] Uploaded resume → ${path.basename(filePath)}`);
+  } catch (err) {
+    console.warn("[wizard] resume upload failed", String(err).slice(0, 80));
   }
   return filled;
 }
@@ -242,10 +184,16 @@ async function runSteps(
     }
     console.log(`[wizard] Step ${step}/${MAX_STEPS} @ ${active.url()}`);
 
+    phase("step start");
+    await waitForHydration(active);
+    phase("hydrated");
     try {
-      const fill = await adapter.fill(active, packet);
-      filled.push(...fill.filled);
-      notes.push(...fill.notes.map((n) => `s${step}:${n}`));
+      for (let pass = 0; pass < 2; pass++) {
+        const fill = await adapter.fill(active, packet);
+        filled.push(...fill.filled);
+        if (pass === 1 || !fill.filled.length) notes.push(...fill.notes.map((n) => `s${step}:${n}`));
+        if (!fill.filled.length) break;
+      }
     } catch (err) {
       notes.push(`s${step}:fill error ${String(err).slice(0, 100)}`);
       console.warn("[wizard] fill error", err);
@@ -253,8 +201,9 @@ async function runSteps(
 
     if (active.isClosed()) break;
 
+    phase("fill done");
     filled.push(...(await tryUploadResume(active, packet)));
-
+    phase("resume done");
     try {
       const report = await handleOpenQuestions(active, packet, { interactive: false });
       filled.push(...report.filled);
@@ -266,8 +215,9 @@ async function runSteps(
 
     if (active.isClosed()) break;
 
-    const nextBtn = await findVisibleButton(active, NEXT_SELECTORS, looksLikeNextLabel);
-    if (nextBtn) {
+    phase("questions done");
+    const buttons = await scanButtons(active);
+    if (buttons.next) {
       const clicked = await clickNext(active);
       if (!clicked) {
         notes.push(`s${step}:Next click failed`);
@@ -281,7 +231,7 @@ async function runSteps(
       continue;
     }
 
-    if ((await hasSubmitReady(active)) || (await visibleCount(active, SUBMIT_SELECTORS)) > 0) {
+    if (buttons.submit) {
       await highlightSubmit(active);
       return {
         filled: [...new Set(filled)],

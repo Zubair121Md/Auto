@@ -111,6 +111,9 @@ export function heuristicAnswer(
     return pick(["Yes", "I understand", "Agree", "I agree", "Understood"]) || "Yes";
   }
 
+  if (/work sponsorship|require sponsorship|visa sponsorship|immigration sponsorship/.test(t)) {
+    return pick(["No", "I do not", "Will not require", "No sponsorship needed"]) || "No";
+  }
   if (/preferred.*(office|location)|squarepoint office/.test(t)) {
     return pick(["Bangalore", "Bengaluru", "India"]) || "Bangalore";
   }
@@ -119,9 +122,6 @@ export function heuristicAnswer(
       pick(["Asia", "India", "South Asia", "APAC", "Asia Pacific", "India / South Asia"]) ||
       "Asia"
     );
-  }
-  if (/work sponsorship|require sponsorship|visa sponsorship|immigration sponsorship/.test(t)) {
-    return pick(["No", "I do not", "Will not require", "No sponsorship needed"]) || "No";
   }
   if (/immigration status.*(singapore|hong kong)|singapore and hong kong applicants/.test(t)) {
     return (

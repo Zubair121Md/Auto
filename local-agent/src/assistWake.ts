@@ -1,6 +1,8 @@
 /** Instant wake so Help fill does not wait for the next poll tick. */
+import type { DirectJob } from "./packetCache.js";
 
-type WakeFn = () => void;
+/** Returns true when a direct job was accepted (Chrome opens without a backend task). */
+type WakeFn = (job?: DirectJob) => Promise<boolean>;
 
 let wakeFn: WakeFn | null = null;
 let pending = false;
@@ -9,11 +11,12 @@ export function registerAssistWake(fn: WakeFn) {
   wakeFn = fn;
   if (pending) {
     pending = false;
-    fn();
+    void fn();
   }
 }
 
-export function wakeAssist() {
-  if (wakeFn) wakeFn();
-  else pending = true;
+export async function wakeAssist(job?: DirectJob): Promise<boolean> {
+  if (wakeFn) return wakeFn(job);
+  pending = true;
+  return false;
 }

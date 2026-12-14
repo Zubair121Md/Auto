@@ -12,7 +12,8 @@
     "worker:fg": "tsx src/worker.ts",
     "install:browsers": "playwright install chromium",
     "install:service": "bash scripts/install-service.sh",
-    "uninstall:service": "bash scripts/uninstall-service.sh"
+    "uninstall:service": "bash scripts/uninstall-service.sh",
+    "time-fill": "tsx scripts/time-fill.ts"
   },
   "dependencies": {
     "playwright": "^1.50.1"

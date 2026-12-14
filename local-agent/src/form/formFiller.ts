@@ -1,8 +1,6 @@
 import type { Page } from "playwright";
 import type { ApplyPacket } from "../api/backendClient.js";
 import { api } from "../api/backendClient.js";
-import { detectFields } from "./fieldDetector.js";
-import { mapFieldsToValues } from "./fieldMapper.js";
 import { heuristicAnswer } from "./smartAnswers.js";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -12,10 +10,6 @@ type FillReport = {
   skipped: string[];
   manualAnswers: { question: string; answer: string }[];
 };
-
-function cssEscape(value: string): string {
-  return value.replace(/([ !"#$%&'()*+,./:;<=>?@[\\\]^`{|}~])/g, "\\$1");
-}
 
 async function fillIfEmpty(page: Page, selector: string, value: string): Promise<boolean> {
   if (!value) return false;
@@ -29,45 +23,6 @@ async function fillIfEmpty(page: Page, selector: string, value: string): Promise
   } catch {
     return false;
   }
-}
-
-/** Fill common profile fields via detector/mapper (+ legacy selectors). */
-export async function fillKnownFields(page: Page, packet: ApplyPacket): Promise<string[]> {
-  const filled: string[] = [];
-  const fields = await detectFields(page, 120);
-  const mapped = mapFieldsToValues(fields, packet);
-
-  for (const item of mapped) {
-    const f = item.field;
-    if (item.value === "__CHECK__") continue;
-    try {
-      let locator;
-      if (f.id) locator = page.locator(`#${cssEscape(f.id)}`);
-      else if (f.name) locator = page.locator(`[name="${f.name.replace(/"/g, '\\"')}"]`).first();
-      else locator = page.locator(`${f.tag}:visible`).nth(f.index);
-      const current = await locator.inputValue().catch(() => "");
-      if (current?.trim()) continue;
-      await locator.fill(item.value);
-      filled.push(item.key);
-    } catch {
-      /* try legacy below */
-    }
-  }
-
-  const c = packet.candidate;
-  const attempts: [string, string][] = [
-    ['input[name*="name" i], input[autocomplete="name"], input[id*="name" i]', c.full_name],
-    ['input[type="email"], input[name*="email" i], input[autocomplete="email"]', c.email],
-    ['input[type="tel"], input[name*="phone" i], input[autocomplete="tel"]', c.phone || ""],
-    ['input[name*="city" i], input[name*="location" i]', c.city || ""],
-    ['input[name*="linkedin" i]', c.linkedin_url || ""],
-    ['input[name*="github" i]', c.github_url || ""],
-  ];
-
-  for (const [sel, value] of attempts) {
-    if (await fillIfEmpty(page, sel, value)) filled.push(sel);
-  }
-  return [...new Set(filled)];
 }
 
 async function askHuman(question: string, suggestion: string): Promise<string> {
@@ -105,7 +60,7 @@ async function draftFast(
   // Mac FM first (short)
   try {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 4_000);
+    const t = setTimeout(() => ctrl.abort(), 2_500);
     const res = await fetch("http://127.0.0.1:8787/suggest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -124,7 +79,7 @@ async function draftFast(
   }
 
   try {
-    const sug = await api.suggest(question, jobCtx, 8_000);
+    const sug = await api.suggest(question, jobCtx, 5_000);
     return {
       answer: sug.answer || "",
       needsManual: sug.needs_manual || !sug.answer,
@@ -193,10 +148,11 @@ export async function handleOpenQuestions(
     const question = (labelText || "Additional question").replace(/\s+/g, " ").trim();
     const blob = `${name} ${id} ${placeholder} ${question}`.toLowerCase();
     const existing = await area.inputValue().catch(() => "");
-    if (existing?.trim()) {
-      report.skipped.push(question);
-      continue;
-    }
+    if (existing?.trim()) continue;
+    const required =
+      /\*\s*$/.test(question) ||
+      (await area.evaluate(`(el) => el.required || el.getAttribute("aria-required") === "true"`).catch(() => false));
+    if (!required) continue;
     // Never auto-fill comments with RAG/KB dumps
     if (/candidate comments|additional (comments|info)|anything else/.test(blob)) {
       report.skipped.push(`${question} (left blank on purpose)`);

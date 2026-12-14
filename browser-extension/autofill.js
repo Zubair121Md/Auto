@@ -85,13 +85,13 @@
   function answerFor(t, p) {
     if (/privacy|data protection|i confirm that i have read/.test(t)) return { check: true };
     if (/audio or video recording|recording is conducted/.test(t))
-      return { select: ["Yes", "I understand", "Agree"] };
+      return { select: ["Yes", "I understand", "Agree", "Acknowledge", "Opt in", "Accept"] };
+    if (/work sponsorship|require sponsorship/.test(t))
+      return { select: ["No", "I do not", "Will not"] };
     if (/preferred.*(office|location)|squarepoint office/.test(t))
       return { select: [p.office || "Bangalore", "Bengaluru"], checkLabel: p.office || "Bangalore" };
     if (/region you are currently|currently located in/.test(t))
       return { select: [p.region || "Asia", "India", "South Asia", "APAC"] };
-    if (/work sponsorship|require sponsorship/.test(t))
-      return { select: ["No", "I do not", "Will not"] };
     if (/immigration status.*(singapore|hong kong)|singapore and hong kong/.test(t))
       return { select: ["Not applicable", "N/A", "None of the above", "Does not apply"] };
     if (/employment pass|employed in singapore/.test(t))
@@ -109,7 +109,7 @@
     if (/publications|google scholar/.test(t))
       return { text: "N/A — no peer-reviewed publications yet." };
     if (/\bschool\b|\buniversity\b|\binstitution\b/.test(t))
-      return { select: [p.school, "VIT", "Vellore"], text: p.school };
+      return { select: ["Vellore Institute of Technology", p.school, "VIT University", "VIT"], text: p.school };
     if (/\bdegree\b/.test(t))
       return { select: [p.degree, "Master", "M.Tech"], text: p.degree };
     if (/\bdiscipline\b|field of study|\bmajor\b/.test(t))
@@ -146,65 +146,123 @@
     return new Promise((r) => setTimeout(r, ms));
   }
 
-  async function fillReactSelect(input, candidates) {
-    const shell =
-      input.closest(".select-shell") ||
-      input.closest("[class*='-control']") ||
-      input.parentElement;
-    (shell || input).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    (shell || input).click();
-    input.focus();
-    await sleep(200);
+  /** Set a react-select search box without blurring it (blur closes the menu). */
+  function typeQuery(el, value) {
+    const desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
+    desc.set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
 
-    const tryClickOption = () => {
-      const opts = [
-        ...document.querySelectorAll(
-          '[role="option"], [id*="-option-"], [class*="select__option"]'
-        ),
-      ].filter((el) => el.offsetParent !== null);
-      for (const want of candidates) {
-        const w = want.toLowerCase();
-        const hit = opts.find((o) => {
-          const t = (o.textContent || "").trim().toLowerCase();
-          return t === w || t.startsWith(w) || t.includes(w);
-        });
-        if (hit) {
-          hit.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-          hit.click();
-          return (hit.textContent || "").trim();
+  function normText(s) {
+    return String(s || "").toLowerCase().replace(/[\u2013\u2014]/g, "-").replace(/\s+/g, " ").trim();
+  }
+
+  function escRe(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  /** Best option index for the first candidate that matches as a whole word; -1 if none. */
+  function bestOption(texts, candidates) {
+    for (const cand of candidates) {
+      const c = normText(cand);
+      if (!c) continue;
+      let best = -1;
+      let bestScore = 0;
+      texts.forEach((raw, i) => {
+        const o = normText(raw);
+        let sc = 0;
+        if (o === c) sc = 100;
+        else if (new RegExp("^" + escRe(c) + "(?=[\\s,(/+-]|$)").test(o)) sc = 90 - o.length / 100;
+        else if (new RegExp("(^|[^a-z0-9])" + escRe(c) + "([^a-z0-9]|$)").test(o)) sc = 70 - o.length / 100;
+        if (sc > bestScore) {
+          bestScore = sc;
+          best = i;
         }
-      }
-      return null;
-    };
-
-    let got = tryClickOption();
-    if (got) return got;
-
-    for (const want of candidates) {
-      const typeVal = want.split(",")[0].trim();
-      setNativeValue(input, "");
-      input.focus();
-      for (const ch of typeVal) {
-        input.dispatchEvent(new KeyboardEvent("keydown", { key: ch, bubbles: true }));
-        setNativeValue(input, (input.value || "") + ch);
-        input.dispatchEvent(new KeyboardEvent("keyup", { key: ch, bubbles: true }));
-      }
-      await sleep(400);
-      got = tryClickOption();
-      if (got) return got;
-      const first = document.querySelector('[role="option"]');
-      if (first && first.offsetParent !== null) {
-        first.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-        first.click();
-        return (first.textContent || "").trim();
-      }
-      input.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })
-      );
-      await sleep(150);
+      });
+      if (best >= 0) return best;
     }
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    return null;
+    return -1;
+  }
+
+  function comboOptions(input) {
+    const sel = input.id
+      ? '[id^="react-select-' + CSS.escape(input.id) + '-option-"]'
+      : "#" + CSS.escape(input.getAttribute("aria-controls") || "none") + ' [role="option"]';
+    return Array.from(document.querySelectorAll(sel));
+  }
+
+  function comboHasValue(input) {
+    const ctl = input.closest("[class*='control']");
+    const shell = input.closest(".select-shell") || (ctl && ctl.parentElement);
+    return !!(shell && shell.querySelector("[class*='single-value'], [class*='singleValue'], [class*='multi-value'], [class*='multiValue']"));
+  }
+
+  /** Poll until a candidate option appears or the (non-loading) list settles. */
+  async function waitForOption(input, candidates, maxMs, settleMs) {
+    const start = Date.now();
+    let prev = "";
+    for (;;) {
+      const opts = comboOptions(input);
+      const texts = opts.map((o) => (o.textContent || "").trim());
+      const idx = bestOption(texts, candidates);
+      if (idx >= 0) return { opts, idx };
+      const sig = texts.join("|");
+      if (opts.length && sig === prev) return { opts, idx: -1 };
+      prev = sig;
+      const elapsed = Date.now() - start;
+      const loading = document.querySelector("[class*='menu-notice--loading'], [class*='loading-indicator']");
+      if (elapsed > maxMs || (!opts.length && elapsed > settleMs && !loading)) return { opts, idx: -1 };
+      await sleep(50);
+    }
+  }
+
+  /** Ask selectBridge.js (page MAIN world) to pick via react-select itself. */
+  function bridgeSelect(id, candidates) {
+    return new Promise((resolve) => {
+      const reqId = Math.random().toString(36).slice(2);
+      const done = (res) => {
+        window.removeEventListener("message", onMsg);
+        clearTimeout(timer);
+        resolve(res);
+      };
+      const onMsg = (ev) => {
+        const d = ev.data;
+        if (d && d.type === "AP_SELECT_RESULT" && d.reqId === reqId) done(d);
+      };
+      const timer = setTimeout(() => done({ error: "timeout" }), 8000);
+      window.addEventListener("message", onMsg);
+      window.postMessage({ type: "AP_SELECT", reqId, id, candidates }, "*");
+    });
+  }
+
+  async function fillReactSelect(input, candidates) {
+    if (comboHasValue(input)) return null;
+    if (input.id) {
+      const res = await bridgeSelect(input.id, candidates);
+      if (!res.error) return res.label || null;
+    }
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true }));
+    let { opts, idx } = await waitForOption(input, candidates, 3000, 150);
+    // Static lists are complete on open; only search-as-you-type lists need a query.
+    if (idx < 0 && (opts.length === 0 || opts.length >= 50)) {
+      for (const want of candidates.filter((c) => c && !/^(other|yes|no)$/i.test(c)).slice(0, 3)) {
+        typeQuery(input, want);
+        ({ opts, idx } = await waitForOption(input, candidates, 3000, 400));
+        if (idx >= 0) break;
+      }
+    }
+    if (idx < 0) {
+      typeQuery(input, "");
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      return null;
+    }
+    const hit = opts[idx];
+    hit.click();
+    if (/\[\]$/.test(input.id)) {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+    }
+    return (hit.textContent || "").trim();
   }
 
   function checkLabel(text) {
@@ -265,17 +323,14 @@
         el.closest(".select-shell");
 
       if (el.tagName === "SELECT") {
-        const opts = Array.from(el.options);
-        for (const want of ans.select || [ans.text].filter(Boolean)) {
-          const hit = opts.findIndex((o) =>
-            o.text.toLowerCase().includes(String(want).toLowerCase())
-          );
-          if (hit >= 0) {
-            el.selectedIndex = hit;
-            el.dispatchEvent(new Event("change", { bubbles: true }));
-            filled.push(t.slice(0, 40));
-            break;
-          }
+        const hit = bestOption(
+          Array.from(el.options).map((o) => o.text),
+          ans.select || [ans.text].filter(Boolean)
+        );
+        if (hit >= 0) {
+          el.selectedIndex = hit;
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          filled.push(t.slice(0, 40));
         }
         continue;
       }

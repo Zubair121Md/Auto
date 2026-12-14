@@ -44,7 +44,7 @@ export function JobDetailPage() {
   })
 
   const assistMutation = useMutation({
-    mutationFn: async () => startAssistApply(jobId!),
+    mutationFn: async () => startAssistApply(jobId!, jobQuery.data),
     onSuccess: refresh,
   })
 

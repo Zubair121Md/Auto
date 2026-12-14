@@ -530,10 +530,20 @@ export async function createAssistTask(applicationId: string): Promise<AgentTask
 }
 
 /** Ping local Mac worker so Chrome opens immediately (no poll wait). */
+type DirectAssistJob = {
+  id: string
+  title?: string
+  company?: string
+  canonical_url: string
+  location?: string
+  description_text?: string
+}
+
 export async function wakeLocalAssist(task?: {
   id?: string
   application_id?: string
-}): Promise<{ ok: boolean; woken?: boolean; error?: string }> {
+  job?: DirectAssistJob
+}): Promise<{ ok: boolean; woken?: boolean; direct?: boolean; error?: string }> {
   try {
     const ctrl = new AbortController()
     const t = setTimeout(() => ctrl.abort(), 2500)
@@ -543,12 +553,13 @@ export async function wakeLocalAssist(task?: {
       body: JSON.stringify({
         task_id: task?.id,
         application_id: task?.application_id,
+        job: task?.job,
       }),
       signal: ctrl.signal,
     })
     clearTimeout(t)
     if (!res.ok) return { ok: false, error: `wake ${res.status}` }
-    return (await res.json()) as { ok: boolean; woken?: boolean }
+    return (await res.json()) as { ok: boolean; woken?: boolean; direct?: boolean }
   } catch (err) {
     return {
       ok: false,
@@ -561,11 +572,35 @@ export async function wakeLocalAssist(task?: {
 }
 
 /** Queue assist on Render + wake Mac Chrome in one shot. */
-export async function startAssistApply(jobId: string): Promise<{
-  task: AgentTask
+/**
+ * Help fill. With the job in hand, the Mac opens Chrome straight away from its cached
+ * profile and the backend application is recorded in the background; otherwise
+ * (or if the Mac can't take it directly) it falls back to a queued backend task.
+ */
+export async function startAssistApply(
+  jobId: string,
+  job?: Pick<Job, 'job_title' | 'company_name' | 'canonical_url' | 'location' | 'description_text'>,
+): Promise<{
+  task?: AgentTask
   woken: boolean
   wakeError?: string
 }> {
+  if (job?.canonical_url) {
+    const direct = await wakeLocalAssist({
+      job: {
+        id: jobId,
+        title: job.job_title,
+        company: job.company_name,
+        canonical_url: job.canonical_url,
+        location: job.location ?? undefined,
+        description_text: (job.description_text || '').slice(0, 1500),
+      },
+    })
+    if (direct.ok && direct.direct) {
+      void prepareApplication(jobId).catch(() => undefined)
+      return { woken: true }
+    }
+  }
   const app = await prepareApplication(jobId)
   const task = await createAssistTask(app.id)
   const wake = await wakeLocalAssist({
