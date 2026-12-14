@@ -22,18 +22,39 @@ async function fillMapped(page: Page, packet: ApplyPacket, ats: FillResult["ats"
       else if (f.name) locator = page.locator(`[name="${f.name.replace(/"/g, '\\"')}"]`).first();
       else locator = page.locator(`${f.tag}:visible`).nth(f.index);
 
+      const wanted =
+        item.key === "city" && /bangalore|bengaluru/i.test(item.value)
+          ? /(bangalore|bengaluru).*india/i
+          : new RegExp(`^\\s*${item.value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+
       if (f.tag === "select") {
         const current = await locator.inputValue().catch(() => "");
-        if (current?.trim()) {
+        if (current?.trim() && item.key !== "country") {
           notes.push(`skip ${item.key} (already set)`);
           continue;
         }
-        try {
-          await locator.selectOption({ label: item.value });
-        } catch {
-          await locator.selectOption({ value: item.value });
+        const options = await locator.locator("option").allInnerTexts();
+        const index = options.findIndex((o) => wanted.test(o));
+        if (index < 0) {
+          notes.push(`no option for ${item.key}`);
+          continue;
         }
+        await locator.selectOption({ index });
         filled.push(`${item.key}:${f.label || f.name || f.id || f.index}`);
+        continue;
+      }
+
+      // Searchable dropdowns need an option clicked, not only typed text
+      if ((await locator.getAttribute("role")) === "combobox") {
+        await locator.fill(item.key === "city" ? item.value.split(",")[0] : item.value);
+        const option = page.getByRole("option", { name: wanted }).first();
+        try {
+          await option.click({ timeout: 4000 });
+          filled.push(`${item.key}:${f.label || f.name || f.id || f.index}`);
+        } catch {
+          await locator.fill("");
+          notes.push(`no option for ${item.key}`);
+        }
         continue;
       }
 

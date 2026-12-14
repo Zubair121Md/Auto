@@ -1,6 +1,14 @@
 # ApplyPilot local agent
 
-Runs **on your Mac** with a visible Playwright browser. Sessions stay local.
+Runs **on your Mac** with a visible **Playwright** browser (not Selenium). Sessions stay local.
+
+## Simple Mac flow (one place each)
+
+1. **Scrape / discover** — cloud API (Render) crawls Greenhouse/Lever/Ashby/Remotive/… into Jobs  
+2. **One resume** — set `RESUME_PATH` in `.env` to your local PDF  
+3. **One role assist** — Prepare → Queue fill → Chromium opens that job → Apply → fill → you Submit  
+
+Optional on-device answers: build `scripts/apple-fm-suggest.swift`, set `APPLE_FM=true`.
 
 ## Setup (correct folder)
 

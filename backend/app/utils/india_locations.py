@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 # Canonical city keys shown in the UI (tick boxes)
 INDIA_CITIES: list[dict[str, str | list[str]]] = [
     {"key": "hyderabad", "label": "Hyderabad", "tokens": ["hyderabad", "secunderabad", "telangana"]},
@@ -118,30 +120,63 @@ def location_is_foreign_remote(location: str, description: str = "") -> bool:
     return any(m in blob for m in FOREIGN_LOCATION_MARKERS)
 
 
+_INDIA_PLACE = re.compile(
+    r"\b("
+    + "|".join(
+        INDIA_ANY_TOKENS
+        + [
+            "bombay",
+            "madras",
+            "calcutta",
+            "karnataka",
+            "telangana",
+            "maharashtra",
+            "tamil nadu",
+            "ncr",
+            "faridabad",
+            "ghaziabad",
+        ]
+    )
+    + r")\b",
+    re.I,
+)
+# Same place names outside India
+_FOREIGN_TWIN = re.compile(r"\b(pakistan|delhi,\s*(ny|new york|ca|la)|indianapolis)\b", re.I)
+_BARE_REMOTE = re.compile(r"^\W*(remote|anywhere|worldwide)?\W*$", re.I)
+_EXPLICIT_INDIA = re.compile(
+    r"\b(remote\s*(-|,|in|within|from)\s*india|"
+    r"(position|role|job) is (based|located) in (india|bengaluru|bangalore))\b",
+    re.I,
+)
+
+
 def is_india_eligible_job(location: str, description: str = "", work_mode: str = "") -> bool:
     """
-    India-first gate used for crawl ingest, Jobs list, and verify auto-queue.
-
-    Accepts:
-    - India city / India in location or description
-    - Remote only when India is also signaled (e.g. Remote - India)
-
-    Rejects:
-    - Remote - US / United States / UK / etc.
-    - Bare 'Remote' with no India signal
+    The location field decides. The description only counts when the location
+    is empty or bare 'Remote', and then it must state the role is in India.
     """
     loc = (location or "").strip()
-    desc = (description or "")[:2000]
-    if location_is_foreign_remote(loc, desc):
+    # Reject clear foreign markers on the location itself first
+    if location_is_foreign_remote(loc, ""):
         return False
-    if location_is_india(loc, desc):
-        return True
+    for part in re.split(r"[;|/]|\bor\b", loc):
+        part = part.strip()
+        if not part:
+            continue
+        if _FOREIGN_TWIN.search(part):
+            continue
+        if _INDIA_PLACE.search(part):
+            return True
+    if _BARE_REMOTE.match(loc) or not loc:
+        return bool(_EXPLICIT_INDIA.search(description or ""))
     return False
 
 
 def location_matches_cities(location: str, city_keys: list[str], description: str = "") -> bool:
     if not city_keys:
         return is_india_eligible_job(location, description)
+    if not is_india_eligible_job(location, description):
+        return False
     blob = f"{location} {description}".lower()
     tokens = city_tokens(city_keys)
     if "remote_india" in {k.lower() for k in city_keys}:

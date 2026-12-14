@@ -97,7 +97,7 @@ async function processAssist(task: AgentTask) {
 
       const ok =
         wizard.filled.length > 0 &&
-        wizard.paused_at !== "no_form" &&
+        wizard.paused_at === "submit" &&
         wizard.form_opened;
 
       await api.updateTask(task.id, {
@@ -118,7 +118,7 @@ async function processAssist(task: AgentTask) {
           ? undefined
           : wizard.paused_at === "no_form"
             ? "apply_form_not_opened"
-            : "no_fields_filled",
+            : "needs_manual_fields",
       });
       console.log(
         ok

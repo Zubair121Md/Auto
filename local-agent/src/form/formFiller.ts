@@ -153,6 +153,22 @@ export async function handleOpenQuestions(
       console.log(
         `AI/RAG for "${question.slice(0, 60)}…": confidence=${sug.confidence} manual=${needsManual}`
       );
+      // Optional: Apple Foundation Model on this Mac if backend needs you / empty
+      if ((needsManual || !suggestion) && process.env.APPLE_FM === "true") {
+        const { appleFmSuggest } = await import("../ai/appleFm.js");
+        const ctx = [
+          `Name: ${packet.candidate.full_name}`,
+          `City: ${packet.candidate.city || ""}`,
+          `Summary: ${packet.candidate.summary || ""}`,
+          jobCtx,
+        ].join("\n");
+        const fm = await appleFmSuggest(question, ctx);
+        if (fm.used && fm.answer) {
+          suggestion = fm.answer;
+          needsManual = false;
+          console.log(`[apple-fm] filled suggestion for “${question.slice(0, 40)}…”`);
+        }
+      }
     } catch (err) {
       console.warn("Suggest failed:", err);
     }
@@ -163,7 +179,8 @@ export async function handleOpenQuestions(
       continue;
     }
 
-    let answer = suggestion;
+    // Never auto-fill a draft the backend flagged for you
+    let answer = needsManual ? "" : suggestion;
     if ((needsManual || !suggestion) && interactive) {
       answer = await askHuman(question, suggestion);
       if (answer) {
@@ -171,7 +188,7 @@ export async function handleOpenQuestions(
         report.manualAnswers.push({ question, answer });
         console.log("Saved answer to memory for future applications.");
       }
-    } else if (suggestion) {
+    } else if (answer) {
       console.log(`Auto-filling from memory/docs: ${question.slice(0, 50)}`);
     } else {
       report.skipped.push(`${question} (needs you)`);

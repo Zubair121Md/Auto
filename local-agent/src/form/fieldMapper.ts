@@ -11,11 +11,6 @@ type Rule = { key: string; patterns: RegExp[]; from: (p: ApplyPacket) => string 
 
 const RULES: Rule[] = [
   {
-    key: "full_name",
-    patterns: [/\bfull[\s_-]*name\b/, /\byour[\s_-]*name\b/, /\bname\b/, /autocomplete.*name/],
-    from: (p) => p.candidate.full_name,
-  },
-  {
     key: "first_name",
     patterns: [/\bfirst[\s_-]*name\b/, /\bgiven[\s_-]*name\b/],
     from: (p) => (p.candidate.full_name || "").split(/\s+/)[0] || "",
@@ -29,6 +24,11 @@ const RULES: Rule[] = [
     },
   },
   {
+    key: "full_name",
+    patterns: [/\bfull[\s_-]*name\b/, /\byour[\s_-]*name\b/, /^name\b/, /autocomplete.*name/],
+    from: (p) => p.candidate.full_name,
+  },
+  {
     key: "email",
     patterns: [/\bemail\b/, /e-mail/, /autocomplete.*email/],
     from: (p) => p.candidate.email,
@@ -37,6 +37,11 @@ const RULES: Rule[] = [
     key: "phone",
     patterns: [/\bphone\b/, /\bmobile\b/, /\btel\b/, /autocomplete.*tel/],
     from: (p) => p.candidate.phone || "",
+  },
+  {
+    key: "country",
+    patterns: [/^country\b/, /country[\s_-]*(of[\s_-]*residence|code)/, /(current|your)[\s_-]*country/],
+    from: () => "India",
   },
   {
     key: "city",
@@ -65,7 +70,7 @@ const RULES: Rule[] = [
   },
   {
     key: "expected_lpa",
-    patterns: [/expected.*(?:ctc|salary|lpa|pay)/, /current.*(?:ctc|salary|lpa)/, /\bsalary\b/],
+    patterns: [/(expected|desired).*(?:ctc|salary|lpa|pay|compensation)/],
     from: (p) =>
       p.candidate.expected_lpa != null ? String(p.candidate.expected_lpa) : "",
   },
@@ -93,12 +98,20 @@ export function mapFieldsToValues(
   const out: MappedValue[] = [];
 
   for (const field of fields) {
-    if (field.value?.trim()) continue; // don't overwrite user/site values
+    const isCountrySelect = field.tag === "select" && /country/i.test(`${field.label} ${field.name}`);
+    if (field.value?.trim() && !isCountrySelect) continue; // don't overwrite user/site values
     if (field.type === "file" || field.type === "checkbox" || field.type === "radio") continue;
 
     const text = blob(field);
     for (const rule of RULES) {
       if (usedKeys.has(rule.key) && rule.key !== "summary") continue;
+      // "Company name" or "Are you willing to relocate?" must not get your name/city
+      if (
+        /name|city/.test(rule.key) &&
+        /company|employer|school|university|reference|\?/.test(field.label.toLowerCase())
+      ) {
+        continue;
+      }
       if (!rule.patterns.some((re) => re.test(text))) continue;
       const value = (rule.from(packet) || "").trim();
       if (!value) continue;

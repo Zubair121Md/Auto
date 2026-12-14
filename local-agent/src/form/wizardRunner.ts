@@ -5,6 +5,7 @@ import type { ApplyPacket } from "../api/backendClient.js";
 import type { AtsAdapter } from "../adapters/types.js";
 import { openApplyFormAndWait, pageLooksLikeApplyForm } from "../adapters/applyForm.js";
 import { handleOpenQuestions } from "./formFiller.js";
+import { missingRequired } from "./requiredCheck.js";
 
 export type WizardResult = {
   filled: string[];
@@ -149,7 +150,8 @@ async function highlightSubmit(page: Page): Promise<void> {
 async function tryUploadResume(page: Page, packet: ApplyPacket): Promise<string[]> {
   const filled: string[] = [];
   if (page.isClosed()) return filled;
-  const raw = packet.resume?.storage_path || "";
+  // Server storage_path is on Render — Mac needs RESUME_PATH (one local PDF)
+  const raw = process.env.RESUME_PATH || packet.resume?.storage_path || "";
   if (!raw) return filled;
 
   const candidates = [
@@ -186,7 +188,7 @@ async function tryUploadResume(page: Page, packet: ApplyPacket): Promise<string[
 /**
  * Apply → fill → Next… → pause at Submit (never auto-submit).
  */
-export async function runApplyWizard(
+async function runSteps(
   page: Page,
   packet: ApplyPacket,
   adapter: AtsAdapter
@@ -324,4 +326,28 @@ export async function runApplyWizard(
       ? "Reached end of wizard — review the form and click Submit yourself."
       : "Could not complete the form automatically. Finish Apply → fields → Submit in the open browser.",
   };
+}
+
+/** Runs the wizard, then only reports "submit" when no required field is empty. */
+export async function runApplyWizard(
+  page: Page,
+  packet: ApplyPacket,
+  adapter: AtsAdapter
+): Promise<WizardResult> {
+  const result = await runSteps(page, packet, adapter);
+  const active = result.activePage;
+  if (!result.form_opened || !active || active.isClosed()) return result;
+
+  const missing = await missingRequired(active);
+  if (missing.length) {
+    result.paused_at = "blocked";
+    result.message = `Needs you: ${missing.join("; ")}`;
+    result.notes.unshift(result.message);
+  }
+  if (!result.filled.some((x) => x.startsWith("resume:"))) {
+    result.notes.unshift(
+      "Resume was not uploaded: set RESUME_PATH in local-agent/.env to your PDF, or attach it yourself."
+    );
+  }
+  return result;
 }

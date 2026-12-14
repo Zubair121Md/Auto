@@ -17,3 +17,12 @@ def test_accepts_india_locations():
     assert is_india_eligible_job("Hyderabad")
     assert is_india_eligible_job("Remote - India")
     assert is_india_eligible_job("India / Remote")
+
+
+def test_location_field_decides():
+    assert not is_india_eligible_job("Indianapolis, IN")
+    assert not is_india_eligible_job("Berlin", "Our team works with our Bangalore office")
+    assert not is_india_eligible_job("Remote", "We have offices in the US and India")
+    assert not is_india_eligible_job("Hyderabad, Pakistan")
+    assert is_india_eligible_job("London; Bengaluru")
+    assert is_india_eligible_job("Remote", "This role is based in India.")

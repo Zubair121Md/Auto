@@ -65,7 +65,7 @@ async function main() {
     if (wizard.notes.length) console.log("Notes:", wizard.notes.slice(0, 20));
 
     if (taskId) {
-      const ok = wizard.filled.length > 0 && wizard.paused_at !== "no_form";
+      const ok = wizard.filled.length > 0 && wizard.paused_at === "submit";
       await api.updateTask(taskId, {
         status: ok ? "awaiting_approval" : "needs_user",
         result: {
