@@ -7,8 +7,10 @@ import {
   discoverJobs,
   fetchJobs,
   markJobApplied,
+  openFmAssist,
   prepareApplication,
   prepareManualEntry,
+  setFmJobContext,
   updateJobState,
 } from '../lib/api'
 import type { Job } from '../types/jobs'
@@ -248,8 +250,37 @@ export function JobsPage() {
             ticking={tickMutation.isPending && tickMutation.variables?.id === job.id}
             onTick={(applied) => tickMutation.mutate({ id: job.id, applied })}
             onDismiss={() => dismissMutation.mutate(job.id)}
-            onAssist={() => assistMutation.mutate(job.id)}
-            onManual={() => manualMutation.mutate(job.id)}
+            onAssist={() => {
+              setFmJobContext({
+                title: job.job_title,
+                company: job.company_name,
+                url: job.canonical_url,
+                location: job.location,
+                blurb: (job.description_text || '').slice(0, 500),
+              })
+              assistMutation.mutate(job.id)
+            }}
+            onManual={() => {
+              setFmJobContext({
+                title: job.job_title,
+                company: job.company_name,
+                url: job.canonical_url,
+                location: job.location,
+                blurb: (job.description_text || '').slice(0, 500),
+              })
+              manualMutation.mutate(job.id)
+              openFmAssist()
+            }}
+            onOpenListing={() => {
+              setFmJobContext({
+                title: job.job_title,
+                company: job.company_name,
+                url: job.canonical_url,
+                location: job.location,
+                blurb: (job.description_text || '').slice(0, 500),
+              })
+              openFmAssist()
+            }}
             showActions={tab === 'open'}
           />
         ))}
@@ -267,6 +298,7 @@ function JobRow({
   onDismiss,
   onAssist,
   onManual,
+  onOpenListing,
   showActions,
 }: {
   job: Job
@@ -277,6 +309,7 @@ function JobRow({
   onDismiss: () => void
   onAssist: () => void
   onManual: () => void
+  onOpenListing: () => void
   showActions: boolean
 }) {
   return (
@@ -311,7 +344,11 @@ function JobRow({
               {job.match_score != null ? ` · ${job.match_score}/100` : ''}
             </p>
           </div>
-          <ExternalListingLink href={job.canonical_url} className="btn-secondary shrink-0" />
+          <ExternalListingLink
+            href={job.canonical_url}
+            className="btn-secondary shrink-0"
+            onClick={onOpenListing}
+          />
         </div>
 
         {showActions && (
@@ -331,6 +368,15 @@ function JobRow({
               onClick={onManual}
             >
               I’ll apply myself
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                onOpenListing()
+              }}
+            >
+              FM answers
             </button>
             <button
               type="button"

@@ -5,8 +5,10 @@ import {
   createAssistTask,
   fetchJob,
   markJobApplied,
+  openFmAssist,
   prepareApplication,
   prepareManualEntry,
+  setFmJobContext,
   updateJobState,
 } from '../lib/api'
 
@@ -66,6 +68,16 @@ export function JobDetailPage() {
 
   const job = jobQuery.data
   const applied = job.user_state === 'applied'
+  const linkFm = () => {
+    setFmJobContext({
+      title: job.job_title,
+      company: job.company_name,
+      url: job.canonical_url,
+      location: job.location,
+      blurb: (job.description_text || '').slice(0, 500),
+    })
+    openFmAssist()
+  }
 
   return (
     <section className="space-y-6">
@@ -122,9 +134,15 @@ export function JobDetailPage() {
           type="button"
           className="btn-secondary"
           disabled={manualMutation.isPending}
-          onClick={() => manualMutation.mutate()}
+          onClick={() => {
+            linkFm()
+            manualMutation.mutate()
+          }}
         >
           I’ll apply myself
+        </button>
+        <button type="button" className="btn-secondary" onClick={linkFm}>
+          FM answers
         </button>
         <button
           type="button"
@@ -137,7 +155,11 @@ export function JobDetailPage() {
         <button type="button" className="btn-secondary" onClick={() => dismissMutation.mutate()}>
           Skip
         </button>
-        <ExternalListingLink href={job.canonical_url} className="btn-secondary">
+        <ExternalListingLink
+          href={job.canonical_url}
+          className="btn-secondary"
+          onClick={linkFm}
+        >
           Open listing
         </ExternalListingLink>
       </div>

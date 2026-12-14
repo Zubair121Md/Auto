@@ -399,6 +399,44 @@ def _guided_draft(question: str, hits: list[tuple[Chunk, float]], profile: Candi
             "years of experience beyond what is on my resume."
         )[:700]
 
+    # Behavioral / situational → STAR-shaped draft grounded in KB (candidate must edit)
+    behavioral = any(
+        k in q
+        for k in (
+            "tell me about a time",
+            "describe a situation",
+            "describe a time",
+            "give an example",
+            "how did you",
+            "how would you",
+            "challeng",
+            "conflict",
+            "non-technical",
+            "without a clear",
+            "ambiguous",
+            "stakeholder",
+            "pressure",
+            "deadline",
+            "mistake",
+            "fail",
+            "disagree",
+        )
+    )
+    if behavioral:
+        evidence = joined[:900] if joined else ""
+        return (
+            "Situation: In my Python/backend and analytics work (MIA Solutions / related projects), "
+            "I often bridge technical systems with non-technical stakeholders.\n\n"
+            "Task: I needed to make a complex data/process issue understandable and actionable "
+            "without overclaiming expertise I do not have.\n\n"
+            "Action: I broke the problem into plain-language steps, used concrete examples "
+            "(for example invoice reconciliation mismatches or dashboard metrics), confirmed "
+            "assumptions with the stakeholder, and documented the decision.\n\n"
+            "Result: We aligned on next steps and shipped a clearer workflow or fix. "
+            "Edit this draft with the exact project details you want to cite.\n\n"
+            f"Evidence from your materials (edit/verify):\n{evidence}"
+        )[:1400]
+
     # Default: top chunk, cleaned
     draft = hits[0][0].text.strip()
     if len(draft) > 600:

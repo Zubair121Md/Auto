@@ -509,18 +509,55 @@ export async function saveAnswerMemory(question: string, answer: string): Promis
   )
 }
 
-export async function suggestAnswer(question: string): Promise<{
+export async function suggestAnswer(
+  question: string,
+  jobContext = '',
+): Promise<{
   answer: string
   confidence: number
   needs_manual: boolean
   sources: { source: string; title: string }[]
+  matched_memory_id?: string | null
 }> {
   return json(
     await apiFetch('/api/v1/agent/answers/suggest', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, job_context: jobContext }),
     }),
+  )
+}
+
+export type FmJobContext = {
+  title?: string
+  company?: string
+  url?: string
+  location?: string
+  blurb?: string
+}
+
+export function setFmJobContext(ctx: FmJobContext | null) {
+  try {
+    if (!ctx) sessionStorage.removeItem('fm_job_context')
+    else sessionStorage.setItem('fm_job_context', JSON.stringify(ctx))
+    window.dispatchEvent(new CustomEvent('fm-job-context', { detail: ctx }))
+  } catch {
+    /* ignore */
+  }
+}
+
+export function getFmJobContext(): FmJobContext | null {
+  try {
+    const raw = sessionStorage.getItem('fm_job_context')
+    return raw ? (JSON.parse(raw) as FmJobContext) : null
+  } catch {
+    return null
+  }
+}
+
+export function openFmAssist(question?: string) {
+  window.dispatchEvent(
+    new CustomEvent('fm-assist-open', { detail: { question: question || '' } }),
   )
 }
 

@@ -22,8 +22,12 @@ SYSTEM = (
     "Never invent employers, titles, dates, degrees, metrics, certifications, salary, "
     "notice period, visa/work authorization, relocation, or legal declarations. "
     "Distinguish employment, internship, research, and project experience. "
+    "For behavioral / situational questions (tell me about a time, describe a situation, "
+    "explain to non-technical, ambiguity, conflict, deadline), write a STAR answer "
+    "(Situation, Task, Action, Result) using only verified experience — keep it natural, "
+    "first person, 120–220 words, no keyword stuffing. "
     "If a fact is missing or ambiguous, reply exactly: NEEDS_USER: <what to ask>. "
-    "Write concise, natural answers. No keyword stuffing. Candidate must review before submit."
+    "Candidate must review before paste/submit."
 )
 
 
@@ -101,6 +105,7 @@ async def generate_answer(
                                 f"Job context:\n{(job_context or '')[:2000]}\n\n"
                                 f"Candidate context:\n{context}\n\n"
                                 f"Application question:\n{question}\n\n"
+                                "If this is behavioral/situational, use STAR. "
                                 "Write the answer only (or NEEDS_USER: ...)."
                             ),
                         },

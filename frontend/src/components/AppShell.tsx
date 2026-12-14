@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
+import { FmAssistPanel } from './FmAssistPanel'
 
 const navItems = [
   { to: '/', label: 'Dashboard', end: true },
@@ -61,6 +62,7 @@ export function AppShell() {
         <main className="px-4 py-6 md:px-8 md:py-8">
           <Outlet />
         </main>
+        <FmAssistPanel />
       </div>
     </div>
   )

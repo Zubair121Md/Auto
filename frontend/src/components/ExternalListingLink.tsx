@@ -1,14 +1,20 @@
-import type { ReactNode } from 'react'
+import type { MouseEventHandler, ReactNode } from 'react'
 import { ensureExternalUrl } from '../lib/urls'
 
 type Props = {
   href: string | null | undefined
   className?: string
   children?: ReactNode
+  onClick?: MouseEventHandler<HTMLAnchorElement>
 }
 
 /** Opens the real company job URL. Blocks example.com / blank placeholders. */
-export function ExternalListingLink({ href, className, children = 'Open listing' }: Props) {
+export function ExternalListingLink({
+  href,
+  className,
+  children = 'Open listing',
+  onClick,
+}: Props) {
   const url = ensureExternalUrl(href)
   if (!url) {
     return (
@@ -28,7 +34,10 @@ export function ExternalListingLink({ href, className, children = 'Open listing'
       target="_blank"
       rel="noopener noreferrer"
       className={className}
-      onClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation()
+        onClick?.(e)
+      }}
     >
       {children}
     </a>
