@@ -49,21 +49,10 @@ SKILL_LEXICON = [
     "scrum",
 ]
 
-EXPERIENCE_PATTERNS = [
-    re.compile(
-        r"(?P<min>\d+)\s*[-–—to]+\s*(?P<max>\d+)\s*\+?\s*years?",
-        re.IGNORECASE,
-    ),
-    re.compile(r"(?P<min>\d+)\+\s*years?", re.IGNORECASE),
-    re.compile(
-        r"(?:at\s+least|minimum(?:\s+of)?)\s*(?P<min>\d+)\s*years?",
-        re.IGNORECASE,
-    ),
-]
-
-
 def extract_job_fields(job: dict[str, Any]) -> dict[str, Any]:
     """Heuristic extraction — works offline; optional AI can enrich later."""
+    from app.utils.experience_gate import parse_experience_years
+
     title = str(job.get("job_title") or "")
     location = str(job.get("location") or "")
     description = str(job.get("description_text") or "")
@@ -81,18 +70,11 @@ def extract_job_fields(job: dict[str, Any]) -> dict[str, Any]:
 
     exp_min = job.get("experience_min")
     exp_max = job.get("experience_max")
-    for pat in EXPERIENCE_PATTERNS:
-        m = pat.search(description) or pat.search(title)
-        if not m:
-            continue
-        groups = m.groupdict()
-        if groups.get("min"):
-            exp_min = exp_min if exp_min is not None else int(groups["min"])
-        if groups.get("max"):
-            exp_max = exp_max if exp_max is not None else int(groups["max"])
-        elif groups.get("min") and "+" in m.group(0):
-            exp_min = exp_min if exp_min is not None else int(groups["min"])
-        break
+    parsed_min, parsed_max = parse_experience_years(title, description)
+    if exp_min is None:
+        exp_min = parsed_min
+    if exp_max is None:
+        exp_max = parsed_max
 
     lpa = None
     try:

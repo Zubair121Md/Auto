@@ -115,6 +115,16 @@ def normalize_job(raw: dict[str, Any]) -> dict[str, Any]:
         salary_min = lpa_min if salary_min is None else salary_min
         salary_max = lpa_max if salary_max is None else salary_max
 
+    from app.utils.experience_gate import parse_experience_years
+
+    exp_min = raw.get("experience_min")
+    exp_max = raw.get("experience_max")
+    parsed_min, parsed_max = parse_experience_years(title, description)
+    if exp_min is None:
+        exp_min = parsed_min
+    if exp_max is None:
+        exp_max = parsed_max
+
     return {
         "source_name": raw.get("source_name") or "manual_import",
         "source_job_id": raw.get("source_job_id"),
@@ -126,8 +136,8 @@ def normalize_job(raw: dict[str, Any]) -> dict[str, Any]:
         or infer_work_mode(location, description),
         "employment_type": raw.get("employment_type")
         or infer_employment_type(f"{title} {description}"),
-        "experience_min": raw.get("experience_min"),
-        "experience_max": raw.get("experience_max"),
+        "experience_min": exp_min,
+        "experience_max": exp_max,
         "salary_min": salary_min,
         "salary_max": salary_max,
         "salary_currency": salary_currency,

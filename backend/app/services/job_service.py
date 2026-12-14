@@ -22,7 +22,7 @@ from app.models.job import Job, JobMatch, SourceIntegration
 from app.services.matching import pick_best_role
 from app.services.profile_service import get_or_create_profile
 from app.utils.normalize import normalize_job
-
+from app.utils.experience_gate import is_junior_experience_job
 from app.utils.india_locations import (
     INDIA_ANY_TOKENS,
     city_tokens,
@@ -149,13 +149,37 @@ def upsert_normalized_job(
             .first()
         )
 
+    junior_ok = is_junior_experience_job(
+        normalized.get("job_title") or "",
+        normalized.get("description_text") or "",
+        normalized.get("experience_min"),
+        normalized.get("experience_max"),
+    )
+
     if existing:
         existing.last_seen_at = datetime.now(timezone.utc)
         existing.description_text = normalized["description_text"] or existing.description_text
         existing.location = normalized["location"] or existing.location
         existing.lpa_min = normalized.get("lpa_min") or existing.lpa_min
         existing.lpa_max = normalized.get("lpa_max") or existing.lpa_max
-        existing.status = normalized.get("status") or existing.status
+        if normalized.get("experience_min") is not None:
+            existing.experience_min = normalized.get("experience_min")
+        if normalized.get("experience_max") is not None:
+            existing.experience_max = normalized.get("experience_max")
+        # Keep senior / 3+ YOE roles out of the active junior feed
+        if not junior_ok:
+            existing.status = "expired"
+            existing.qc_json = {
+                **(existing.qc_json or {}),
+                "issues": list(
+                    {
+                        *(existing.qc_json or {}).get("issues") or [],
+                        "experience_above_0_2",
+                    }
+                ),
+            }
+        else:
+            existing.status = normalized.get("status") or existing.status
         db.query(JobMatch).filter(JobMatch.job_id == existing.id).delete()
         _apply_match(db, existing, profile, normalized)
         db.commit()
@@ -164,6 +188,9 @@ def upsert_normalized_job(
 
     fields = {k: v for k, v in normalized.items() if hasattr(Job, k)}
     fields.setdefault("portal_status", "discovered")
+    if not junior_ok:
+        fields["status"] = "expired"
+        fields["qc_json"] = {"issues": ["experience_above_0_2"]}
     job = Job(**fields)
     db.add(job)
     db.flush()
@@ -422,6 +449,12 @@ def list_pending_india_verify(db: Session, *, limit: int = 40) -> list[Job]:
         j
         for j in rows
         if is_india_eligible_job(j.location or "", j.description_text or "", j.work_mode or "")
+        and is_junior_experience_job(
+            j.job_title or "",
+            j.description_text or "",
+            j.experience_min,
+            j.experience_max,
+        )
     ][:limit]
 
 
@@ -561,6 +594,17 @@ def list_jobs(
                 j.location or "", j.description_text or "", j.work_mode or ""
             )
         ]
+    # 0–2 years only (fresher / junior)
+    jobs = [
+        j
+        for j in jobs
+        if is_junior_experience_job(
+            j.job_title or "",
+            j.description_text or "",
+            j.experience_min,
+            j.experience_max,
+        )
+    ]
     return jobs
 
 

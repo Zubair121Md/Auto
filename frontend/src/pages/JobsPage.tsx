@@ -176,8 +176,8 @@ export function JobsPage() {
             Jobs
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-[var(--ink-muted)]">
-            Tick ✓ when you apply. Open a listing or let the Mac agent help fill — everything stays
-            here.
+            0–2 years experience only (Hyd + Bangalore). Tick ✓ when you apply. Help fill on Mac or
+            apply yourself — everything stays here.
           </p>
         </div>
         <button

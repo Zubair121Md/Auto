@@ -546,11 +546,19 @@ def create_verify_tasks(db: Session, limit: int = 40) -> list[AgentTask]:
         .limit(max(limit * 8, 80))
         .all()
     )
+    from app.utils.experience_gate import is_junior_experience_job
+
     jobs = [
         j
         for j in candidates
         if is_india_eligible_job(
             j.location or "", j.description_text or "", j.work_mode or ""
+        )
+        and is_junior_experience_job(
+            j.job_title or "",
+            j.description_text or "",
+            j.experience_min,
+            j.experience_max,
         )
     ][:limit]
     recent = (
@@ -612,6 +620,7 @@ def _ensure_shell_application(db: Session, profile_id, job: Job):
 
 
 def apply_verify_result(db: Session, task_id: UUID, result: dict[str, Any]) -> AgentTask:
+    from app.utils.experience_gate import is_junior_experience_job
     from app.utils.india_locations import is_india_eligible_job
     from app.services.application_service import prepare_application
 
@@ -626,14 +635,30 @@ def apply_verify_result(db: Session, task_id: UUID, result: dict[str, Any]) -> A
     india_ok = is_india_eligible_job(
         job.location or "", job.description_text or "", job.work_mode or ""
     )
+    junior_ok = is_junior_experience_job(
+        job.job_title or "",
+        job.description_text or "",
+        job.experience_min,
+        job.experience_max,
+    )
     job.qc_json = {
         **(job.qc_json or {}),
         "playwright_check": interpreted,
         "listing_verified": bool(interpreted.get("active")),
         "listing_verified_at": datetime.now(timezone.utc).isoformat(),
         "india_eligible": bool(interpreted.get("active") and india_ok),
+        "junior_0_2": junior_ok,
     }
-    if interpreted.get("active") and india_ok:
+    if interpreted.get("active") and india_ok and not junior_ok:
+        job.status = "expired"
+        job.qc_json = {
+            **(job.qc_json or {}),
+            "issues": list({*((job.qc_json or {}).get("issues") or []), "experience_above_0_2"}),
+        }
+        db.commit()
+        db.refresh(task)
+        return task
+    if interpreted.get("active") and india_ok and junior_ok:
         if job.status == "expired":
             job.status = "active"
         job.portal_status = job.portal_status or "pending_review"

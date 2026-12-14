@@ -20,6 +20,7 @@ from app.services.extraction import extract_job_fields
 from app.services.quality_control import apply_qc_to_job
 from app.services.posting_status import check_posting_active_http
 from app.services.profile_service import get_or_create_profile
+from app.utils.experience_gate import is_junior_experience_job
 from app.utils.india_locations import is_india_eligible_job
 
 
@@ -70,6 +71,12 @@ async def crawl_employer_batch(
                     str(r.get("location") or ""),
                     str(r.get("description_text") or ""),
                     str(r.get("work_mode") or ""),
+                )
+                and is_junior_experience_job(
+                    str(r.get("job_title") or ""),
+                    str(r.get("description_text") or ""),
+                    r.get("experience_min"),
+                    r.get("experience_max"),
                 )
             ]
             # Prefer India hits; if board has none, skip (don't flood with US-only)
