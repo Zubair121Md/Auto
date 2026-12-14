@@ -1,6 +1,6 @@
 /**
- * Greenhouse / React-controlled fields: set value the way the framework expects,
- * and for dropdowns — open the control, read options, click the match.
+ * Greenhouse job-boards use react-select (role=combobox), not <select>.
+ * Preferred offices are often checkbox groups. Fill by open → type → click option.
  */
 import type { Locator, Page } from "playwright";
 
@@ -25,13 +25,9 @@ export async function fillReactInput(locator: Locator, value: string): Promise<b
     await locator.scrollIntoViewIfNeeded().catch(() => undefined);
     await locator.click({ timeout: 2500 }).catch(() => undefined);
     await locator.fill("").catch(() => undefined);
-    const ok = await locator.evaluate(SET_VALUE_JS, value).catch(() => false);
-    if (!ok) {
-      await locator.fill(value, { timeout: 3000 });
-    }
+    await locator.evaluate(SET_VALUE_JS, value).catch(() => undefined);
     let current = await locator.inputValue().catch(() => "");
     if (current?.trim() === value.trim()) return true;
-    // Greenhouse often needs real keystrokes for React controlled inputs
     await locator.fill("").catch(() => undefined);
     await locator.pressSequentially(value, { delay: 12 }).catch(async () => {
       await locator.fill(value, { force: true });
@@ -48,7 +44,6 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Prefer option whose text matches any candidate (exact → startsWith → includes). */
 export function bestOptionIndex(options: string[], candidates: string[]): number {
   const cleaned = options.map((o) => o.replace(/\s+/g, " ").trim());
   for (const want of candidates) {
@@ -70,10 +65,6 @@ export function bestOptionIndex(options: string[], candidates: string[]): number
   return -1;
 }
 
-/**
- * Native <select>: open conceptually via selectOption + fire change for React.
- * Also try clicking the matching option node if present.
- */
 export async function fillNativeSelect(
   locator: Locator,
   candidates: string[]
@@ -98,104 +89,162 @@ export async function fillNativeSelect(
   return label;
 }
 
+async function openReactSelect(page: Page, locator: Locator): Promise<Locator> {
+  await locator.scrollIntoViewIfNeeded().catch(() => undefined);
+  // Prefer the visual control shell (Greenhouse)
+  const shell = locator.locator(
+    'xpath=ancestor::div[contains(@class,"select-shell") or contains(@class,"select__control") or contains(@class,"-control")][1]'
+  );
+  if ((await shell.count().catch(() => 0)) > 0) {
+    await shell.click({ timeout: 3000 }).catch(() => undefined);
+  } else {
+    await locator.click({ timeout: 3000 }).catch(() => undefined);
+  }
+  // Toggle chevron if still closed
+  const toggle = locator.locator(
+    'xpath=ancestor::div[contains(@class,"select-shell")][1]//button[@aria-label="Toggle flyout"]'
+  );
+  const expanded = await locator.getAttribute("aria-expanded").catch(() => "false");
+  if (expanded !== "true" && (await toggle.count().catch(() => 0)) > 0) {
+    await toggle.click({ timeout: 2000 }).catch(() => undefined);
+  }
+  await page.waitForTimeout(350).catch(() => undefined);
+  return locator;
+}
+
+async function clickMatchingOption(page: Page, candidates: string[]): Promise<string | null> {
+  const options = page.locator(
+    '[role="option"]:visible, [id*="-option-"]:visible, div[class*="select__option"]:visible'
+  );
+  const count = await options.count().catch(() => 0);
+  if (!count) return null;
+
+  const texts: string[] = [];
+  for (let i = 0; i < Math.min(count, 80); i++) {
+    texts.push(((await options.nth(i).innerText().catch(() => "")) || "").replace(/\s+/g, " ").trim());
+  }
+
+  const idx = bestOptionIndex(texts, candidates);
+  if (idx >= 0) {
+    await options.nth(idx).click({ timeout: 3000 });
+    return texts[idx];
+  }
+  return null;
+}
+
 /**
- * Custom / Greenhouse dropdown: click to open → click visible option.
+ * Greenhouse react-select: click control → type filter → click option.
  */
+export async function fillReactSelect(
+  page: Page,
+  locator: Locator,
+  candidates: string[]
+): Promise<string | null> {
+  const wants = candidates.map((c) => c.trim()).filter(Boolean);
+  if (!wants.length) return null;
+
+  await openReactSelect(page, locator);
+
+  // Already open with full list — try click without typing first
+  let hit = await clickMatchingOption(page, wants);
+  if (hit) return hit;
+
+  for (const want of wants) {
+    const typeVal = want.split(",")[0].trim();
+    // Focus the combobox input (may be the locator itself)
+    const input =
+      (await locator.getAttribute("role")) === "combobox"
+        ? locator
+        : locator.locator('input.select__input, input[role="combobox"]').first();
+
+    const target = (await input.count()) > 0 ? input : locator;
+    await target.click({ timeout: 2000 }).catch(() => undefined);
+    await target.fill("").catch(() => undefined);
+    await target.pressSequentially(typeVal, { delay: 18 }).catch(async () => {
+      await target.fill(typeVal).catch(() => undefined);
+    });
+    await page.waitForTimeout(450).catch(() => undefined);
+
+    hit = await clickMatchingOption(page, [typeVal, ...wants]);
+    if (hit) return hit;
+
+    // First filtered option
+    const first = page.locator('[role="option"]:visible').first();
+    if ((await first.count().catch(() => 0)) > 0) {
+      const text = ((await first.innerText().catch(() => "")) || "").trim();
+      if (text && !/^select/i.test(text) && !/^no options/i.test(text)) {
+        await first.click({ timeout: 2000 }).catch(() => undefined);
+        return text;
+      }
+    }
+    await page.keyboard.press("Enter").catch(() => undefined);
+    await page.waitForTimeout(200).catch(() => undefined);
+    // Did value stick on the single-value display?
+    const shown = await page
+      .locator(".select__single-value:visible, [class*='singleValue']:visible")
+      .last()
+      .innerText()
+      .catch(() => "");
+    if (shown && wants.some((w) => shown.toLowerCase().includes(w.toLowerCase().slice(0, 6)))) {
+      return shown;
+    }
+  }
+
+  await page.keyboard.press("Escape").catch(() => undefined);
+  return null;
+}
+
+/** @deprecated path — use fillReactSelect */
 export async function fillDropdownByClick(
   page: Page,
   locator: Locator,
   candidates: string[]
 ): Promise<string | null> {
-  await locator.scrollIntoViewIfNeeded().catch(() => undefined);
-  await locator.click({ timeout: 3000 }).catch(() => undefined);
-  await page.waitForTimeout(200).catch(() => undefined);
-
-  for (const want of candidates) {
-    if (!want.trim()) continue;
-    const re = new RegExp(escapeRe(want.trim()).slice(0, 48), "i");
-    const option = page
-      .locator('[role="option"]:visible, [role="listbox"] [role="option"]:visible, li[role="option"]:visible')
-      .filter({ hasText: re })
-      .first();
-    if ((await option.count().catch(() => 0)) > 0) {
-      try {
-        await option.click({ timeout: 2500 });
-        return want;
-      } catch {
-        /* try next */
-      }
-    }
-    // Greenhouse sometimes uses plain <div> / <li> in a menu
-    const loose = page.locator(`div[class*="select"]:visible, ul[class*="menu"]:visible li:visible`).filter({
-      hasText: re,
-    }).first();
-    if ((await loose.count().catch(() => 0)) > 0) {
-      try {
-        await loose.click({ timeout: 2000 });
-        return want;
-      } catch {
-        /* next */
-      }
-    }
-  }
-
-  // Typeahead combobox: type then Enter / click first option
-  const typeVal = candidates[0]?.split(",")[0]?.trim() || "";
-  if (typeVal) {
-    await locator.fill(typeVal).catch(() => fillReactInput(locator, typeVal));
-    await page.waitForTimeout(250).catch(() => undefined);
-    const opt = page.getByRole("option", { name: new RegExp(escapeRe(typeVal).slice(0, 32), "i") }).first();
-    try {
-      await opt.click({ timeout: 2000 });
-      return typeVal;
-    } catch {
-      await page.keyboard.press("Enter").catch(() => undefined);
-      return typeVal;
-    }
-  }
-  // Close if we opened nothing useful
-  await page.keyboard.press("Escape").catch(() => undefined);
-  return null;
+  return fillReactSelect(page, locator, candidates);
 }
 
-/** Click a radio / checkbox option by visible label text (Squarepoint office list). */
+/** Click checkbox/radio by visible label (Squarepoint office list uses checkboxes). */
 export async function clickChoiceByLabel(
   page: Page,
   candidates: string[]
 ): Promise<string | null> {
   for (const want of candidates) {
     if (!want.trim()) continue;
-    const re = new RegExp(`^\\s*${escapeRe(want.trim())}\\s*$`, "i");
-    // label text next to radio
+    const re = new RegExp(escapeRe(want.trim()), "i");
+
+    // Checkbox/radio whose nearest label or sibling text matches
+    const labeled = page.locator("label:visible").filter({ hasText: re }).first();
+    if ((await labeled.count().catch(() => 0)) > 0) {
+      const input = labeled.locator('input[type="checkbox"], input[type="radio"]').first();
+      if ((await input.count()) > 0) {
+        await input.check({ force: true }).catch(() => input.click({ force: true }));
+      } else {
+        await labeled.click({ timeout: 2000 }).catch(() => undefined);
+      }
+      return want;
+    }
+
     const byLabel = page.getByLabel(re).first();
     if ((await byLabel.count().catch(() => 0)) > 0) {
-      try {
-        await byLabel.check({ force: true, timeout: 2000 });
-        return want;
-      } catch {
-        await byLabel.click({ force: true }).catch(() => undefined);
-        return want;
-      }
+      await byLabel.check({ force: true }).catch(() => byLabel.click({ force: true }));
+      return want;
     }
-    const label = page.locator("label:visible").filter({ hasText: re }).first();
-    if ((await label.count().catch(() => 0)) > 0) {
-      try {
-        await label.click({ timeout: 2000 });
-        return want;
-      } catch {
-        /* next */
-      }
-    }
+
     const radio = page.getByRole("radio", { name: re }).first();
     if ((await radio.count().catch(() => 0)) > 0) {
       await radio.check({ force: true }).catch(() => radio.click({ force: true }));
+      return want;
+    }
+    const box = page.getByRole("checkbox", { name: re }).first();
+    if ((await box.count().catch(() => 0)) > 0) {
+      await box.check({ force: true }).catch(() => box.click({ force: true }));
       return want;
     }
   }
   return null;
 }
 
-/** Unified: select / combobox / listbox — always open/check options then click. */
+/** Unified entry: native select OR Greenhouse react-select combobox. */
 export async function fillChoiceControl(
   page: Page,
   locator: Locator,
@@ -203,18 +252,21 @@ export async function fillChoiceControl(
 ): Promise<string | null> {
   const tag = await locator.evaluate(`(el) => (el.tagName || "").toLowerCase()`).catch(() => "");
   const role = (await locator.getAttribute("role").catch(() => "")) || "";
+  const cls = (await locator.getAttribute("class").catch(() => "")) || "";
 
   if (tag === "select") {
     const viaNative = await fillNativeSelect(locator, candidates);
     if (viaNative) return viaNative;
   }
 
-  // Some Greenhouse fields are select but visually custom — try click path too
-  const viaClick = await fillDropdownByClick(page, locator, candidates);
-  if (viaClick) return viaClick;
-
-  if (role === "combobox" || tag === "input") {
-    return fillDropdownByClick(page, locator, candidates);
+  if (
+    role === "combobox" ||
+    cls.includes("select__input") ||
+    tag === "input" ||
+    tag === "div"
+  ) {
+    return fillReactSelect(page, locator, candidates);
   }
-  return null;
+
+  return fillReactSelect(page, locator, candidates);
 }

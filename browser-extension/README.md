@@ -2,19 +2,23 @@
 
 Fast chat + **Autofill** on Greenhouse (including iframes) and other ATS pages.
 
-## Install / reload
+## Install / reload (required after every update)
 
 1. Open `chrome://extensions`
 2. Enable **Developer mode**
-3. **Load unpacked** → select this `browser-extension` folder  
-   (If already loaded: click **Reload**, then refresh the job page)
-4. Open the popup → **Sync profile from API** → keep **Always on** + **Autofill when ATS form opens**
+3. **Load unpacked** → select folder  
+   `/Users/zubairishaq/AUtomated jobs/browser-extension`  
+   (If already loaded: click **Reload** on ApplyPilot FM Assist)
+4. Open a Greenhouse apply URL (or embed iframe), hard-refresh the page
+5. Popup → **Sync profile from API** → **Force inject this tab**
+6. You must see a teal **FM** bubble — often **inside** the Greenhouse form iframe (scroll the form; look bottom-right of the form area)
 
-## Greenhouse note
+## Greenhouse dropdowns
 
-Company career pages embed `job-boards.greenhouse.io` in an iframe. This extension uses `all_frames: true` and force-reinjects on Greenhouse navigations. If the teal **FM** is missing, open the popup → **Force inject this tab**.
+Squarepoint / new Greenhouse boards use **react-select** (not HTML `<select>`). Autofill opens each control, types the answer, then **clicks the matching option**. Preferred office is a **checkbox** list (Bangalore).
 
 ## Use
 
-- **Autofill** fills name, email, phone, city, education, GPA, years exp, sponsorship=No, preferred office=Bangalore, privacy checkbox, etc. in under a second (local, no RAG wait)
-- Chat / presets for situational questions → Mac FM (`:8787`) then cloud (10s cap)
+- Tap **FM** → **Autofill**
+- Still attach resume manually if needed
+- Chat for situational questions → Mac `:8787` then cloud

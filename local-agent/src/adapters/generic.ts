@@ -53,11 +53,14 @@ async function fillMapped(page: Page, packet: ApplyPacket, ats: FillResult["ats"
         continue;
       }
 
+      const role = (await locator.getAttribute("role").catch(() => "")) || "";
+      const cls = (await locator.getAttribute("class").catch(() => "")) || "";
       const wantsChoice =
         f.tag === "select" ||
-        (await locator.getAttribute("role").catch(() => "")) === "combobox" ||
-        /select|dropdown|how did you hear|right to work|school|degree|discipline|office|region|sponsorship|immigration|years/i.test(
-          `${f.label} ${f.name}`
+        role === "combobox" ||
+        cls.includes("select__input") ||
+        /select|dropdown|how did you hear|right to work|school|degree|discipline|office|region|sponsorship|immigration|years|country|month|hear about|recording/i.test(
+          `${f.label} ${f.name} ${f.id}`
         );
 
       if (wantsChoice && f.tag !== "textarea") {

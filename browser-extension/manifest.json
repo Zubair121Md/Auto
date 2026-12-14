@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ApplyPilot FM Assist",
-  "version": "0.2.0",
-  "description": "Fast chat + autofill on Greenhouse and other ATS tabs (incl. iframes).",
+  "version": "0.3.0",
+  "description": "FM chat + Greenhouse react-select autofill (iframes included).",
   "permissions": ["storage", "activeTab", "scripting", "tabs", "webNavigation"],
   "host_permissions": [
     "http://127.0.0.1:8787/*",

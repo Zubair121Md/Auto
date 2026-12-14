@@ -58,6 +58,18 @@ export async function detectFields(page: Page, limit = 40): Promise<DetectedFiel
 
     return nodes.slice(0, max).map(function (el, index) {
       var tag = el.tagName.toLowerCase();
+      var role = el.getAttribute("role") || "";
+      var cls = el.getAttribute("class") || "";
+      // Greenhouse react-select looks like a text input but is a combobox
+      if (role === "combobox" || cls.indexOf("select__input") >= 0) {
+        tag = "select";
+      }
+      var shown = "";
+      try {
+        var shell = el.closest && el.closest(".select-shell");
+        var single = shell && shell.querySelector(".select__single-value");
+        if (single && single.textContent) shown = single.textContent.trim();
+      } catch (e) {}
       return {
         index: index,
         tag: tag,
@@ -68,7 +80,7 @@ export async function detectFields(page: Page, limit = 40): Promise<DetectedFiel
         label: labelFor(el).replace(/\\s+/g, " ").slice(0, 200),
         autocomplete: el.getAttribute("autocomplete") || "",
         required: !!(el.required || el.getAttribute("aria-required") === "true"),
-        value: "value" in el ? String(el.value || "") : ""
+        value: shown || ("value" in el ? String(el.value || "") : "")
       };
     });
   })()`;

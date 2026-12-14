@@ -149,18 +149,32 @@
     }
 
     function runAutofill() {
-      chrome.storage.sync.get(["profile"], (data) => {
-        const filled =
-          (window.ApplyPilotAutofill &&
-            window.ApplyPilotAutofill.fillAll(data.profile || {})) ||
-          [];
+      chrome.storage.sync.get(["profile"], async (data) => {
+        state.messages.push({
+          role: "system",
+          text: "Autofilling (opens each Greenhouse dropdown, types, clicks option)…",
+        });
+        state.open = true;
+        render();
+        let filled = [];
+        try {
+          if (window.ApplyPilotAutofill?.fillAll) {
+            filled = await window.ApplyPilotAutofill.fillAll(data.profile || {});
+          }
+        } catch (err) {
+          state.messages.push({
+            role: "system",
+            text: `Autofill error: ${String(err?.message || err)}`,
+          });
+          render();
+          return;
+        }
         state.messages.push({
           role: "system",
           text: filled.length
-            ? `Autofilled ${filled.length} field(s) on this page/iframe in <1s. Review selects & resume upload.`
-            : "No empty matching fields found yet — wait for the form, then Autofill again.",
+            ? `Autofilled ${filled.length} field(s). Review remaining requireds + resume.`
+            : "No matching fields — open the Apply form, then Autofill again (must run inside the Greenhouse iframe).",
         });
-        state.open = true;
         render();
       });
     }
