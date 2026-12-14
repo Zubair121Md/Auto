@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ExternalListingLink } from '../components/ExternalListingLink'
-import { prepareApplication, fetchJob, updateJobState } from '../lib/api'
+import { fetchJob, prepareApplication, prepareManualEntry, updateJobState } from '../lib/api'
 
 export function JobDetailPage() {
   const { jobId } = useParams()
@@ -16,9 +16,11 @@ export function JobDetailPage() {
   const stateMutation = useMutation({
     mutationFn: (action: 'save' | 'dismiss' | 'interested' | 'match') =>
       updateJobState(jobId!, action),
-    onSuccess: async () => {
+    onSuccess: async (_data, action) => {
       await queryClient.invalidateQueries({ queryKey: ['job', jobId] })
       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
+      if (action === 'dismiss') navigate('/jobs')
     },
   })
 
@@ -27,6 +29,14 @@ export function JobDetailPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['applications'] })
       navigate('/applications')
+    },
+  })
+
+  const manualMutation = useMutation({
+    mutationFn: () => prepareManualEntry(jobId!),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['applications'] })
+      navigate('/applications?tab=manual')
     },
   })
 
@@ -74,10 +84,18 @@ export function JobDetailPage() {
         <button
           type="button"
           className="btn-primary"
-          disabled={prepareMutation.isPending}
+          disabled={prepareMutation.isPending || manualMutation.isPending}
           onClick={() => prepareMutation.mutate()}
         >
           {prepareMutation.isPending ? 'Preparing…' : 'Prepare application'}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={prepareMutation.isPending || manualMutation.isPending}
+          onClick={() => manualMutation.mutate()}
+        >
+          {manualMutation.isPending ? 'Moving…' : 'Manual entry'}
         </button>
         <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('interested')}>
           Mark interested
@@ -85,8 +103,13 @@ export function JobDetailPage() {
         <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('save')}>
           Save
         </button>
-        <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('dismiss')}>
-          Dismiss
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={stateMutation.isPending}
+          onClick={() => stateMutation.mutate('dismiss')}
+        >
+          {stateMutation.isPending && stateMutation.variables === 'dismiss' ? 'Dismissing…' : 'Dismiss'}
         </button>
         <button type="button" className="btn-secondary" onClick={() => stateMutation.mutate('match')}>
           Re-run role match

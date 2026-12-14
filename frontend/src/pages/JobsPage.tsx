@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
   discoverJobs,
@@ -8,6 +8,7 @@ import {
   fetchJobs,
   fetchProfile,
   prepareApplication,
+  prepareManualEntry,
   updateJobState,
 } from '../lib/api'
 import type { Job } from '../types/jobs'
@@ -21,6 +22,7 @@ const DEFAULT_CITIES = ['hyderabad', 'bangalore']
 
 export function JobsPage() {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const viewAll = searchParams.get('view') === 'all'
   const minScoreParam = searchParams.get('min_score')
@@ -85,7 +87,21 @@ export function JobsPage() {
   const stateMutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'save' | 'dismiss' | 'interested' }) =>
       updateJobState(id, action),
-    onSuccess: async () => {
+    onMutate: async ({ id, action }) => {
+      if (action !== 'dismiss') return
+      await queryClient.cancelQueries({ queryKey: ['jobs'] })
+      const prev = queryClient.getQueriesData({ queryKey: ['jobs'] })
+      queryClient.setQueriesData({ queryKey: ['jobs'] }, (old: Job[] | undefined) =>
+        Array.isArray(old) ? old.filter((j) => j.id !== id) : old,
+      )
+      return { prev }
+    },
+    onError: (err: Error, _vars, ctx) => {
+      ctx?.prev?.forEach(([key, data]) => queryClient.setQueryData(key, data))
+      setMessage(`Dismiss failed: ${err.message}`)
+    },
+    onSuccess: async (_data, vars) => {
+      if (vars.action === 'dismiss') setMessage('Dismissed — removed from Jobs.')
       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
       await queryClient.invalidateQueries({ queryKey: ['job-stats'] })
     },
@@ -102,6 +118,24 @@ export function JobsPage() {
       setPreparingId(null)
       await queryClient.invalidateQueries({ queryKey: ['applications'] })
       await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    },
+    onError: (err: Error) => {
+      setPreparingId(null)
+      setMessage(err.message)
+    },
+  })
+
+  const manualMutation = useMutation({
+    mutationFn: (id: string) => {
+      setPreparingId(id)
+      return prepareManualEntry(id)
+    },
+    onSuccess: async () => {
+      setPreparingId(null)
+      setMessage('Sent to Applications → Manual entry.')
+      await queryClient.invalidateQueries({ queryKey: ['applications'] })
+      await queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      navigate('/applications?tab=manual')
     },
     onError: (err: Error) => {
       setPreparingId(null)
@@ -297,7 +331,9 @@ export function JobsPage() {
             job={job}
             onState={(action) => stateMutation.mutate({ id: job.id, action })}
             onPrepare={() => prepareMutation.mutate(job.id)}
+            onManual={() => manualMutation.mutate(job.id)}
             preparing={preparingId === job.id}
+            dismissing={stateMutation.isPending && stateMutation.variables?.id === job.id}
           />
         ))}
         {jobsQuery.isError && (
@@ -328,12 +364,16 @@ function JobCard({
   job,
   onState,
   onPrepare,
+  onManual,
   preparing,
+  dismissing,
 }: {
   job: Job
   onState: (action: 'save' | 'dismiss' | 'interested') => void
   onPrepare: () => void
+  onManual: () => void
   preparing: boolean
+  dismissing: boolean
 }) {
   const posted = formatPosted(job)
   return (
@@ -370,14 +410,22 @@ function JobCard({
         <button type="button" className="btn-primary" disabled={preparing} onClick={onPrepare}>
           {preparing ? 'Preparing…' : 'Prepare application'}
         </button>
+        <button type="button" className="btn-secondary" disabled={preparing} onClick={onManual}>
+          Manual entry
+        </button>
         <button type="button" className="btn-secondary" onClick={() => onState('interested')}>
           Interested
         </button>
         <button type="button" className="btn-secondary" onClick={() => onState('save')}>
           Save
         </button>
-        <button type="button" className="btn-secondary" onClick={() => onState('dismiss')}>
-          Dismiss
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={dismissing}
+          onClick={() => onState('dismiss')}
+        >
+          {dismissing ? 'Dismissing…' : 'Dismiss'}
         </button>
         <Link to={`/jobs/${job.id}`} className="btn-secondary">
           Details

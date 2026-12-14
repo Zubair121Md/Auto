@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
-import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useMemo, useState } from 'react'
 import { ApplicationReviewPanel } from '../components/ApplicationReviewPanel'
 import { ExternalListingLink } from '../components/ExternalListingLink'
 import {
@@ -8,27 +8,67 @@ import {
   createAssistTask,
   fetchApplications,
   markApplicationSubmitted,
+  markManualEntry,
   updateApplication,
 } from '../lib/api'
 import { ensureExternalUrl } from '../lib/urls'
 
-function stageOf(app: { prepared_payload_json: Record<string, unknown> }) {
+type AppRow = {
+  id: string
+  status: string
+  notes: string
+  prepared_payload_json: Record<string, unknown>
+}
+
+function stageOf(app: AppRow) {
   return String(app.prepared_payload_json?.agent_stage || '')
 }
 
-function isNearSubmit(app: {
-  status: string
-  prepared_payload_json: Record<string, unknown>
-}) {
+function agentResultOf(app: AppRow) {
+  const payload = app.prepared_payload_json || {}
+  return payload.agent_result && typeof payload.agent_result === 'object'
+    ? (payload.agent_result as Record<string, unknown>)
+    : {}
+}
+
+function filledOf(app: AppRow) {
+  const agentResult = agentResultOf(app)
+  return Array.isArray(agentResult.filled) ? agentResult.filled.map(String) : []
+}
+
+function isNearSubmit(app: AppRow) {
   const stage = stageOf(app)
   return (
     stage === 'AWAITING_YOUR_SUBMIT' ||
-    (app.status === 'READY_TO_APPLY' && Boolean(app.prepared_payload_json?.agent_result))
+    (app.status === 'READY_TO_APPLY' &&
+      Boolean(app.prepared_payload_json?.agent_result) &&
+      filledOf(app).length > 0 &&
+      stage !== 'MANUAL_ENTRY' &&
+      stage !== 'NEEDS_USER')
   )
 }
 
+function isManualEntry(app: AppRow) {
+  const stage = stageOf(app)
+  if (stage === 'MANUAL_ENTRY' || stage === 'NEEDS_USER') return true
+  const agentStatus = String(agentResultOf(app).paused_at || '')
+  return agentStatus === 'no_form' || agentStatus === 'needs_manual'
+}
+
+const TABS = [
+  { id: 'unapplied', label: 'Unapplied' },
+  { id: 'manual', label: 'Manual entry' },
+  { id: 'near', label: 'Near submit' },
+  { id: 'submitted', label: 'Submitted' },
+] as const
+
+type TabId = (typeof TABS)[number]['id']
+
 export function ApplicationsPage() {
   const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tabParam = searchParams.get('tab') || 'unapplied'
+  const tab: TabId = TABS.some((t) => t.id === tabParam) ? (tabParam as TabId) : 'unapplied'
   const apps = useQuery({ queryKey: ['applications'], queryFn: fetchApplications })
   const [assistMsg, setAssistMsg] = useState('')
 
@@ -54,33 +94,68 @@ export function ApplicationsPage() {
   const assist = useMutation({
     mutationFn: (id: string) => createAssistTask(id),
     onSuccess: (task) => {
-      setAssistMsg(
-        `Queued for Local agent apply (${task.id}). Open Local agent → Apply queue.`,
-      )
+      setAssistMsg(`Queued for Local agent apply (${task.id}). Open Local agent → Apply queue.`)
       refresh()
     },
     onError: (err: Error) => setAssistMsg(err.message),
   })
-
-  const list = (apps.data ?? []).filter((a) => {
-    // Hide bare verify shells that were never prepared
-    if (a.status === 'DISCOVERED') {
-      const p = a.prepared_payload_json || {}
-      return Boolean(p.job_title) && !String(p.message || '').includes('verification')
-    }
-    return true
+  const toManual = useMutation({
+    mutationFn: (id: string) => markManualEntry(id),
+    onSuccess: async () => {
+      setAssistMsg('Moved to Manual entry.')
+      setSearchParams({ tab: 'manual' })
+      await refresh()
+    },
+    onError: (err: Error) => setAssistMsg(err.message),
   })
 
-  const submitted = list.filter((a) => a.status === 'SUBMITTED_BY_USER')
-  const nearSubmit = list.filter(
-    (a) => a.status !== 'SUBMITTED_BY_USER' && a.status !== 'WITHDRAWN' && isNearSubmit(a),
-  )
-  const unapplied = list.filter(
-    (a) =>
-      a.status !== 'SUBMITTED_BY_USER' &&
-      a.status !== 'WITHDRAWN' &&
-      !isNearSubmit(a),
-  )
+  const buckets = useMemo(() => {
+    const list = (apps.data ?? []).filter((a) => {
+      if (a.status === 'DISCOVERED') {
+        const p = a.prepared_payload_json || {}
+        return Boolean(p.job_title) && !String(p.message || '').includes('verification')
+      }
+      return true
+    }) as AppRow[]
+
+    const submitted = list.filter((a) => a.status === 'SUBMITTED_BY_USER')
+    const nearSubmit = list.filter(
+      (a) => a.status !== 'SUBMITTED_BY_USER' && a.status !== 'WITHDRAWN' && isNearSubmit(a),
+    )
+    const manual = list.filter(
+      (a) =>
+        a.status !== 'SUBMITTED_BY_USER' &&
+        a.status !== 'WITHDRAWN' &&
+        !isNearSubmit(a) &&
+        isManualEntry(a),
+    )
+    const unapplied = list.filter(
+      (a) =>
+        a.status !== 'SUBMITTED_BY_USER' &&
+        a.status !== 'WITHDRAWN' &&
+        !isNearSubmit(a) &&
+        !isManualEntry(a),
+    )
+    return { unapplied, manual, nearSubmit, submitted }
+  }, [apps.data])
+
+  const activeList =
+    tab === 'manual'
+      ? buckets.manual
+      : tab === 'near'
+        ? buckets.nearSubmit
+        : tab === 'submitted'
+          ? buckets.submitted
+          : buckets.unapplied
+
+  const mode =
+    tab === 'manual'
+      ? 'manual'
+      : tab === 'near'
+        ? 'near_submit'
+        : tab === 'submitted'
+          ? 'submitted'
+          : 'unapplied'
 
   return (
     <section className="space-y-6">
@@ -90,8 +165,8 @@ export function ApplicationsPage() {
             Applications
           </h1>
           <p className="mt-2 max-w-3xl text-sm text-[var(--ink-muted)]">
-            India only. After Local agent verifies a listing, it is auto-prepared and queued for
-            fill. Near submit = filled and paused — use Open form, confirm fields, submit yourself.
+            Unapplied = queue for agent. Manual entry = you fill on the company site (partial fills
+            show here). Near submit = agent paused before Submit.
           </p>
         </div>
         <Link to="/agent" className="btn-secondary">
@@ -103,6 +178,30 @@ export function ApplicationsPage() {
         <p className="panel px-4 py-3 text-sm text-[var(--accent)]">{assistMsg}</p>
       )}
 
+      <div className="flex flex-wrap gap-2">
+        {TABS.map((t) => {
+          const count =
+            t.id === 'unapplied'
+              ? buckets.unapplied.length
+              : t.id === 'manual'
+                ? buckets.manual.length
+                : t.id === 'near'
+                  ? buckets.nearSubmit.length
+                  : buckets.submitted.length
+          const on = tab === t.id
+          return (
+            <button
+              key={t.id}
+              type="button"
+              className={on ? 'btn-primary' : 'btn-secondary'}
+              onClick={() => setSearchParams({ tab: t.id })}
+            >
+              {t.label} ({count})
+            </button>
+          )
+        })}
+      </div>
+
       {apps.isLoading && <p className="text-sm text-[var(--ink-muted)]">Loading…</p>}
       {apps.isError && (
         <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">
@@ -110,76 +209,35 @@ export function ApplicationsPage() {
         </p>
       )}
 
-      <Section title={`Unapplied / in queue (${unapplied.length})`}>
-        {!unapplied.length && (
-          <p className="text-sm text-[var(--ink-muted)]">
-            Nothing in queue. From Jobs → Prepare application (only agent-verified active jobs
-            appear there).
-          </p>
-        )}
-        {unapplied.map((app) => (
-          <AppCard
-            key={app.id}
-            app={app}
-            mode="unapplied"
-            onApprove={() => approve.mutate(app.id)}
-            onSubmit={() => submit.mutate(app.id)}
-            onAssist={() => assist.mutate(app.id)}
-            assisting={assist.isPending}
-            onSaveNotes={(notes) => saveNotes.mutate({ id: app.id, notes })}
-          />
-        ))}
-      </Section>
-
-      <Section title={`Applied — near submit / check (${nearSubmit.length})`}>
-        <p className="mb-3 text-sm text-[var(--ink-muted)]">
-          Local agent stopped before the final submit. Open the form, review, submit yourself,
-          then mark submitted.
+      {!apps.isLoading && !activeList.length && (
+        <p className="text-sm text-[var(--ink-muted)]">
+          {tab === 'manual'
+            ? 'Nothing in Manual entry. From Jobs → Manual entry, or move an app here with the button below.'
+            : tab === 'near'
+              ? 'No forms waiting for your submit yet.'
+              : tab === 'submitted'
+                ? 'None marked submitted yet.'
+                : 'Nothing in queue. From Jobs → Prepare application or Manual entry.'}
         </p>
-        {!nearSubmit.length && (
-          <p className="text-sm text-[var(--ink-muted)]">No forms waiting for your submit yet.</p>
-        )}
-        {nearSubmit.map((app) => (
-          <AppCard
-            key={app.id}
-            app={app}
-            mode="near_submit"
-            onApprove={() => approve.mutate(app.id)}
-            onSubmit={() => submit.mutate(app.id)}
-            onAssist={() => assist.mutate(app.id)}
-            assisting={assist.isPending}
-            onSaveNotes={(notes) => saveNotes.mutate({ id: app.id, notes })}
-          />
-        ))}
-      </Section>
+      )}
 
-      <Section title={`Submitted (${submitted.length})`}>
-        {!submitted.length && (
-          <p className="text-sm text-[var(--ink-muted)]">None marked submitted yet.</p>
-        )}
-        {submitted.map((app) => (
+      <div className="space-y-3">
+        {activeList.map((app) => (
           <AppCard
             key={app.id}
             app={app}
-            mode="submitted"
+            mode={mode}
             onApprove={() => approve.mutate(app.id)}
             onSubmit={() => submit.mutate(app.id)}
             onAssist={() => assist.mutate(app.id)}
+            onManual={() => toManual.mutate(app.id)}
             assisting={assist.isPending}
+            manualPending={toManual.isPending}
             onSaveNotes={(notes) => saveNotes.mutate({ id: app.id, notes })}
           />
         ))}
-      </Section>
+      </div>
     </section>
-  )
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="space-y-3">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      {children}
-    </div>
   )
 }
 
@@ -189,20 +247,19 @@ function AppCard({
   onApprove,
   onSubmit,
   onAssist,
+  onManual,
   assisting,
+  manualPending,
   onSaveNotes,
 }: {
-  app: {
-    id: string
-    status: string
-    notes: string
-    prepared_payload_json: Record<string, unknown>
-  }
-  mode: 'unapplied' | 'near_submit' | 'submitted'
+  app: AppRow
+  mode: 'unapplied' | 'manual' | 'near_submit' | 'submitted'
   onApprove: () => void
   onSubmit: () => void
   onAssist: () => void
+  onManual: () => void
   assisting: boolean
+  manualPending: boolean
   onSaveNotes: (notes: string) => void
 }) {
   const payload = app.prepared_payload_json || {}
@@ -214,13 +271,7 @@ function AppCard({
         : null,
   )
   const stage = String(payload.agent_stage || '—')
-  const agentResult =
-    payload.agent_result && typeof payload.agent_result === 'object'
-      ? (payload.agent_result as Record<string, unknown>)
-      : {}
-  const filled = Array.isArray(agentResult.filled)
-    ? agentResult.filled.map(String)
-    : []
+  const filled = filledOf(app)
 
   return (
     <article className="panel p-5">
@@ -240,7 +291,7 @@ function AppCard({
           <Link to={`/applications/${app.id}`} className="btn-primary">
             Open workspace
           </Link>
-          {listing && mode === 'near_submit' ? (
+          {listing && (mode === 'near_submit' || mode === 'manual') ? (
             <a href={listing} target="_blank" rel="noreferrer" className="btn-secondary">
               Open form in browser
             </a>
@@ -253,13 +304,20 @@ function AppCard({
       <p className="mt-3 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
         {typeof payload.message === 'string' && payload.message
           ? payload.message
-          : 'In queue for assist — local agent fills then stops before submit.'}
+          : mode === 'manual'
+            ? 'Manual entry — fill on the company site, then mark submitted.'
+            : 'In queue for assist — local agent fills then stops before submit.'}
       </p>
 
-      {mode === 'near_submit' && listing && (
+      {(mode === 'near_submit' || mode === 'manual') && listing && (
         <p className="mt-2 text-sm">
           Form URL:{' '}
-          <a className="text-[var(--accent)] underline break-all" href={listing} target="_blank" rel="noreferrer">
+          <a
+            className="break-all text-[var(--accent)] underline"
+            href={listing}
+            target="_blank"
+            rel="noreferrer"
+          >
             {listing}
           </a>
         </p>
@@ -267,7 +325,9 @@ function AppCard({
 
       {!!filled.length && (
         <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3">
-          <p className="text-sm font-semibold">What the local agent filled</p>
+          <p className="text-sm font-semibold">
+            {mode === 'manual' ? 'Filled so far (finish the rest yourself)' : 'What the local agent filled'}
+          </p>
           <ul className="mt-2 flex flex-wrap gap-1">
             {filled.map((f) => (
               <li key={f} className="rounded-full bg-white px-2.5 py-1 text-xs">
@@ -278,7 +338,10 @@ function AppCard({
         </div>
       )}
 
-      <ApplicationReviewPanel applicationId={app.id} defaultOpen={mode === 'near_submit'} />
+      <ApplicationReviewPanel
+        applicationId={app.id}
+        defaultOpen={mode === 'near_submit' || mode === 'manual'}
+      />
 
       <label className="mt-4 block text-sm">
         Notes
@@ -298,21 +361,31 @@ function AppCard({
           </button>
         )}
         {mode === 'unapplied' && (
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={!listing || assisting}
-            onClick={onAssist}
-          >
-            {assisting ? 'Queuing…' : 'Queue for local agent fill'}
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={!listing || assisting}
+              onClick={onAssist}
+            >
+              {assisting ? 'Queuing…' : 'Queue for local agent fill'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={manualPending}
+              onClick={onManual}
+            >
+              {manualPending ? 'Moving…' : 'Manual entry'}
+            </button>
+          </>
         )}
-        {(mode === 'near_submit' || mode === 'unapplied') && (
+        {(mode === 'near_submit' || mode === 'unapplied' || mode === 'manual') && (
           <button type="button" className="btn-secondary" onClick={onSubmit} disabled={!listing}>
             I submitted on the company site
           </button>
         )}
-        {listing && mode !== 'near_submit' && (
+        {listing && mode !== 'near_submit' && mode !== 'manual' && (
           <a href={listing} target="_blank" rel="noreferrer" className="btn-secondary">
             Open listing
           </a>

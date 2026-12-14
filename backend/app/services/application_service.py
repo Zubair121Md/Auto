@@ -180,10 +180,12 @@ def update_application(
             "READY_TO_APPLY",
             "USER_REVIEW",
             "DOCUMENTS_READY",
+            "MATCHED",
+            "SAVED",
         }:
             raise HTTPException(
                 status_code=400,
-                detail="Approve the application first (move to READY_TO_APPLY).",
+                detail="Approve or move to Manual entry first, then mark submitted.",
             )
         if status == "READY_TO_APPLY":
             _add_event(
@@ -238,3 +240,42 @@ def update_application(
 
     db.commit()
     return get_application(db, application_id)
+
+
+def mark_manual_entry(db: Session, application_id: UUID) -> Application:
+    """Put an application in the Manual entry bucket for you to fill on-site."""
+    app = get_application(db, application_id)
+    if app.status == "SUBMITTED_BY_USER":
+        raise HTTPException(status_code=400, detail="Already submitted")
+    if app.status == "WITHDRAWN":
+        raise HTTPException(status_code=400, detail="Application withdrawn")
+
+    payload = dict(app.prepared_payload_json or {})
+    prior = payload.get("agent_result") if isinstance(payload.get("agent_result"), dict) else {}
+    filled = prior.get("filled") if isinstance(prior, dict) else None
+    payload["agent_stage"] = "MANUAL_ENTRY"
+    payload["message"] = (
+        "Manual entry — open the listing, fill (or finish) the form yourself, then mark submitted."
+    )
+    if filled:
+        payload["message"] = (
+            "Manual entry — agent partially filled some fields. Finish on the company site, then mark submitted."
+        )
+    app.prepared_payload_json = payload
+    if app.status in {"DISCOVERED", "SAVED", "MATCHED", "PREPARATION_PENDING", "USER_REVIEW"}:
+        app.status = "READY_TO_APPLY"
+    _add_event(
+        db,
+        app,
+        "MANUAL_ENTRY",
+        "Moved to Manual entry tab for you to fill on the company site.",
+        {"filled_count": len(filled) if isinstance(filled, list) else 0},
+    )
+    db.commit()
+    return get_application(db, application_id)
+
+
+def prepare_manual_entry(db: Session, job_id: UUID, notes: str = "") -> Application:
+    """Prepare from a job and park it in Manual entry (no local-agent queue)."""
+    app = prepare_application(db, job_id, notes=notes or "Manual entry from Jobs")
+    return mark_manual_entry(db, app.id)

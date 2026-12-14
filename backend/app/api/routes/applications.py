@@ -19,6 +19,14 @@ def prepare(payload: ApplicationPrepareRequest, db: Session = Depends(get_db)) -
     return application_service.prepare_application(db, payload.job_id, payload.notes)
 
 
+@router.post("/applications/prepare-manual", response_model=ApplicationOut)
+def prepare_manual(
+    payload: ApplicationPrepareRequest, db: Session = Depends(get_db)
+) -> ApplicationOut:
+    """Prepare a job and send it straight to Manual entry (you fill on-site)."""
+    return application_service.prepare_manual_entry(db, payload.job_id, payload.notes)
+
+
 @router.get("/applications", response_model=list[ApplicationOut])
 def list_apps(db: Session = Depends(get_db)) -> list[ApplicationOut]:
     return application_service.list_applications(db)
@@ -59,3 +67,11 @@ def mark_submitted(
     return application_service.update_application(
         db, application_id, status="SUBMITTED_BY_USER"
     )
+
+
+@router.post("/applications/{application_id}/manual-entry", response_model=ApplicationOut)
+def manual_entry(
+    application_id: UUID, db: Session = Depends(get_db)
+) -> ApplicationOut:
+    """Move this application into the Manual entry tab."""
+    return application_service.mark_manual_entry(db, application_id)

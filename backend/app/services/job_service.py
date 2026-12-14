@@ -473,6 +473,9 @@ def list_jobs(
         ~Job.canonical_url.ilike("%example.org%"),
         Job.canonical_url != "about:blank",
     )
+    # Dismissed jobs leave the main feed (unless explicitly filtering user_state=dismissed)
+    if not user_state or user_state.strip().lower() != "dismissed":
+        query = query.filter(Job.user_state != "dismissed")
     if openable_only:
         query = query.filter(
             Job.canonical_url.isnot(None),

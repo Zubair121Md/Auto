@@ -305,6 +305,27 @@ export async function prepareApplication(
   )
 }
 
+export async function prepareManualEntry(
+  jobId: string,
+  notes = '',
+): Promise<Application> {
+  return json(
+    await apiFetch('/api/v1/applications/prepare-manual', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: jobId, notes }),
+    }),
+  )
+}
+
+export async function markManualEntry(applicationId: string): Promise<Application> {
+  return json(
+    await apiFetch(`/api/v1/applications/${applicationId}/manual-entry`, {
+      method: 'POST',
+    }),
+  )
+}
+
 export async function approveApplication(id: string): Promise<Application> {
   return json(await apiFetch(`/api/v1/applications/${id}/approve`, { method: 'POST' }))
 }
