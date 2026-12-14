@@ -152,6 +152,18 @@ def next_task(payload: ClaimTaskRequest, db: Session = Depends(get_db)):
     )
 
 
+@router.post("/tasks/reclaim-stale")
+def reclaim_stale(db: Session = Depends(get_db)):
+    n = agent_service.reclaim_stale_tasks(db, older_than_seconds=60)
+    return {"reclaimed": n}
+
+
+@router.post("/tasks/cancel-queued-assist")
+def cancel_queued_assist(db: Session = Depends(get_db)):
+    """Stop Chrome from picking up leftover auto-queued fill tasks."""
+    return agent_service.cancel_queued_assist_tasks(db)
+
+
 @router.patch("/tasks/{task_id}", response_model=AgentTaskOut)
 def patch_task(
     task_id: UUID, payload: UpdateTaskRequest, db: Session = Depends(get_db)
@@ -168,18 +180,6 @@ def patch_task(
 @router.delete("/tasks/{task_id}")
 def remove_task(task_id: UUID, db: Session = Depends(get_db)):
     return agent_service.delete_task(db, task_id)
-
-
-@router.post("/tasks/reclaim-stale")
-def reclaim_stale(db: Session = Depends(get_db)):
-    n = agent_service.reclaim_stale_tasks(db, older_than_seconds=60)
-    return {"reclaimed": n}
-
-
-@router.post("/tasks/cancel-queued-assist")
-def cancel_queued_assist(db: Session = Depends(get_db)):
-    """Stop Chrome from picking up leftover auto-queued fill tasks."""
-    return agent_service.cancel_queued_assist_tasks(db)
 
 
 @router.post("/tasks/{task_id}/verify-result", response_model=AgentTaskOut)
