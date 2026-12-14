@@ -15,7 +15,7 @@ CITY_QUERIES = ["Hyderabad", "Bangalore", "Bengaluru"]
 CITY_RE = re.compile(r"hyderabad|bangalore|bengaluru|telangana|karnataka", re.I)
 SENIOR_TITLE = re.compile(
     r"\b(senior|sr\.?|lead|principal|staff|director|architect|manager|head|vp|"
-    r"vice\s+president|chief|distinguished|fellow|III|IV|V)\b",
+    r"vice\s+president|chief|distinguished|fellow|lmts|pmts|smts|sme|experts?|III|IV|V)\b",
     re.I,
 )
 PAGE_SIZE = 20
@@ -51,6 +51,17 @@ def posted_days(text: str) -> int:
         return 1
     m = re.search(r"(\d+)\+?\s*days?", t)
     return int(m.group(1)) if m else 999
+
+
+def clean_location(loc: str) -> str:
+    parts = [p.strip() for p in re.split(r",", loc or "") if p.strip()]
+    out: list[str] = []
+    for p in parts:
+        if p.lower() not in {x.lower() for x in out}:
+            out.append(p)
+    if not any("india" in p.lower() for p in out):
+        out.append("India")
+    return ", ".join(out)
 
 
 def _strip_html(html: str) -> str:
@@ -174,7 +185,7 @@ class WorkdayAdapter(JobSourceAdapter):
             ).isoformat()
             base.update(
                 {
-                    "location": ", ".join(city_locs) + ", India",
+                    "location": clean_location(", ".join(city_locs)),
                     "description_text": _strip_html(info.get("jobDescription") or ""),
                     "canonical_url": info.get("externalUrl") or base["canonical_url"],
                     "employment_type": (info.get("timeType") or "unknown").lower().replace(" ", "_"),

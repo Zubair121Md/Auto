@@ -33,6 +33,8 @@ ATS_API_TYPES = {"greenhouse", "lever", "ashby", "workday", "smartrecruiters"}
 # Sources whose listing lacks the JD; adapters fetch details for unseen postings only.
 DETAIL_TYPES = {"workday", "smartrecruiters"}
 DETAILED_IDS_KEEP = 5000
+# Bump to re-fetch details for already-seen postings after a parser change.
+DETAIL_VERSION = 2
 BOARD_GAP_SECONDS = 0.3
 FETCH_CONCURRENCY = 4
 
@@ -283,6 +285,8 @@ def _expire_missing(db: Session, board: EmployerBoard, records: list[dict]) -> i
 
 
 def _skip_detail_ids(db: Session, board: EmployerBoard) -> list[str]:
+    if (board.metadata_json or {}).get("detail_version") != DETAIL_VERSION:
+        return []
     known = [
         row[0]
         for row in db.query(Job.source_job_id)
@@ -294,10 +298,11 @@ def _skip_detail_ids(db: Session, board: EmployerBoard) -> list[str]:
 
 def _remember_detailed(board: EmployerBoard, records: list[dict]) -> None:
     meta = dict(board.metadata_json or {})
-    ids = list(meta.get("detailed_ids") or [])
+    ids = list(meta.get("detailed_ids") or []) if meta.get("detail_version") == DETAIL_VERSION else []
     seen = set(ids)
     ids += [str(r["source_job_id"]) for r in records if r.get("_detailed") and str(r["source_job_id"]) not in seen]
     meta["detailed_ids"] = ids[-DETAILED_IDS_KEEP:]
+    meta["detail_version"] = DETAIL_VERSION
     board.metadata_json = meta
 
 

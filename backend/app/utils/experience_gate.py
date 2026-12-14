@@ -46,7 +46,7 @@ _JUNIOR = re.compile(
 _SENIOR = re.compile(
     r"\b("
     r"senior|sr\.?|lead|principal|staff|director|architect|manager|"
-    r"head\s+of|vp\b|vice\s+president|chief\b|staff\s+engineer"
+    r"head\s+of|vp\b|vice\s+president|chief\b|staff\s+engineer|lmts|pmts|smts|sme|experts?"
     r")\b",
     re.I,
 )

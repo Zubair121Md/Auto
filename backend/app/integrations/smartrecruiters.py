@@ -8,7 +8,7 @@ from typing import Any, Iterable
 import httpx
 
 from app.integrations.base import JobSourceAdapter
-from app.integrations.workday import CITY_RE, SENIOR_TITLE, _strip_html
+from app.integrations.workday import CITY_RE, SENIOR_TITLE, _strip_html, clean_location
 
 API = "https://api.smartrecruiters.com/v1/companies"
 DETAIL_CAP = 40
@@ -74,7 +74,7 @@ class SmartRecruitersAdapter(JobSourceAdapter):
                 "canonical_url": f"https://jobs.smartrecruiters.com/{token}/{p.get('id')}",
                 "company_name": company or (p.get("company") or {}).get("name") or token,
                 "job_title": title,
-                "location": loc,
+                "location": clean_location(loc),
                 "description_text": "",
                 "employment_type": ((p.get("typeOfEmployment") or {}).get("label") or "unknown")
                 .lower()
