@@ -60,11 +60,11 @@
     <h1>ApplyPilot FM Assist</h1>
     <label>
       <input type="checkbox" id="alwaysOn" />
-      Always on (every tab + Greenhouse iframes)
+      Show FM button on career/apply pages
     </label>
     <label>
       <input type="checkbox" id="autoFillOnAts" />
-      Autofill when ATS form opens
+      Autofill when ATS form opens (off by default)
     </label>
     <label for="apiBase">API base</label>
     <input type="text" id="apiBase" placeholder="https://auto-6myx.onrender.com" />
@@ -73,9 +73,9 @@
     <button type="button" class="secondary" id="reinject">Force inject this tab</button>
     <p id="status"></p>
     <p class="hint">
-      After updating: chrome://extensions → Reload this extension, then refresh the Greenhouse
-      page. Look for teal <strong>FM</strong> (also inside the form iframe). Tap Autofill for
-      name/email/education/selects in under a second.
+      After updating: chrome://extensions → Reload. Extension only loads on Greenhouse / Lever /
+      Ashby / Workday / SmartRecruiters — not on other sites. Drag the FM header to move the
+      panel. Sync Profile once, then Autofill + paste situational questions.
     </p>
     <script src="popup.js"></script>
   </body>

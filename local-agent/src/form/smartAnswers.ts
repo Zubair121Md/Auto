@@ -76,7 +76,25 @@ export function heuristicAnswer(
     return "";
   }
 
-  // Skip free-text behavioral — those go to FM/RAG
+  // Interest / skills alignment — local draft (avoids AbortError when FM/cloud time out)
+  if (
+    /why (are you|you'?re) interested|interest(ed)? in (this )?(opportunity|role|position)|skills you possess that align|align(ed)? (with|to) this role|why (do you want) this/.test(
+      t
+    )
+  ) {
+    const summary = (c.summary || "").trim();
+    const city = c.city || "Bengaluru";
+    const edu = eduFromPacket(packet);
+    const base =
+      summary ||
+      `I recently completed ${edu.degree || "Integrated M.Tech"} in ${edu.discipline || "Computer Science"} at ${edu.institution || "VIT Chennai"}, based in ${city}.`;
+    return (
+      `${base} I'm interested in this opportunity because it matches my skills in Python, data analysis, and building practical software, and I want to grow in a strong product/engineering team. ` +
+      `I bring solid fundamentals, quick learning, and a bias for clear, reliable work.`
+    );
+  }
+
+  // Other free-text behavioral — those go to FM/RAG
   if (
     /tell me about|describe a (time|situation)|walk me through|why (do you|should)|star\b/.test(
       t

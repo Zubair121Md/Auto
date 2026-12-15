@@ -57,7 +57,7 @@ async function draftFast(
     return { answer: local, needsManual: false, via: "local" };
   }
 
-  // Mac FM first (short)
+  // Mac FM first (short) — ignore abort, fall through
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 2_500);
@@ -75,19 +75,22 @@ async function draftFast(
       }
     }
   } catch {
-    /* offline */
+    /* offline / aborted */
   }
 
   try {
-    const sug = await api.suggest(question, jobCtx, 5_000);
-    return {
-      answer: sug.answer || "",
-      needsManual: sug.needs_manual || !sug.answer,
-      via: "cloud",
-    };
+    const sug = await api.suggest(question, jobCtx, 20_000);
+    if (sug.answer) {
+      return {
+        answer: sug.answer,
+        needsManual: !!sug.needs_manual,
+        via: "cloud",
+      };
+    }
   } catch {
-    return { answer: "", needsManual: true, via: "timeout" };
+    /* timeout */
   }
+  return { answer: "", needsManual: true, via: "timeout" };
 }
 
 /**

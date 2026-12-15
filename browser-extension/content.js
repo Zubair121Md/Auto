@@ -1,5 +1,5 @@
 (() => {
-  // One UI per frame that looks like an apply form (Greenhouse iframes included)
+  // One UI per apply-form frame only — never mount on random websites.
   if (window.__apFmAssist) return;
   window.__apFmAssist = true;
 
@@ -15,7 +15,7 @@
   function hasFormSignals() {
     try {
       const n = document.querySelectorAll(
-        'input[name="first_name"], #first_name, input[type="email"], input[autocomplete="email"], #job_application'
+        'input[name="first_name"], #first_name, input[type="email"], input[autocomplete="email"], #job_application, input[data-automation-id*="firstName" i], input[data-automation-id*="email" i]'
       ).length;
       return n > 0 || document.querySelectorAll("form input, form select, form textarea").length >= 4;
     } catch {
@@ -23,22 +23,17 @@
     }
   }
 
-  // Skip empty parent frames — show on ATS / form frames and always on top if Always on
-  const shouldMount = () => {
-    if (isAts || hasFormSignals()) return true;
-    if (isTop) return true;
-    return false;
-  };
+  /** Only ATS / apply forms — never every random top-level site. */
+  const shouldMount = () => isAts || hasFormSignals();
 
   if (!shouldMount()) {
-    // Form may load late (React) — retry briefly
     let tries = 0;
     const iv = setInterval(() => {
       tries += 1;
       if (shouldMount()) {
         clearInterval(iv);
         boot();
-      } else if (tries > 20) clearInterval(iv);
+      } else if (tries > 24) clearInterval(iv);
     }, 500);
     return;
   }
@@ -62,29 +57,32 @@
       messages: [
         {
           role: "system",
-          text: "Chat or tap Autofill — profile fields fill locally in seconds. Situational Qs use Mac FM then cloud.",
+          text: "Drag the header to move. Autofill fills profile fields; paste situational questions for Mac FM → cloud (local fallback if timeout).",
         },
       ],
       busy: false,
+      pos: null,
     };
 
     const root = document.createElement("div");
     root.id = "ap-fm-root";
+    // Isolate from host page layout — fixed overlay only, no document flow impact.
+    root.setAttribute("data-ap-ui", "1");
     (document.documentElement || document.body).appendChild(root);
 
     const fab = document.createElement("button");
     fab.id = "ap-fm-fab";
     fab.type = "button";
     fab.textContent = "FM";
-    fab.title = "ApplyPilot FM Assist";
+    fab.title = "ApplyPilot FM Assist (drag to move)";
     root.appendChild(fab);
 
     const panel = document.createElement("div");
     panel.id = "ap-fm-panel";
     panel.className = "ap-hidden";
     panel.innerHTML = `
-      <div class="ap-fm-head">
-        <strong>FM Assist</strong>
+      <div class="ap-fm-head" data-ap-drag="1">
+        <strong data-ap-drag="1">FM Assist · drag me</strong>
         <div>
           <button type="button" data-act="autofill">Autofill</button>
           <button type="button" data-act="toggle-always">Always on</button>
@@ -120,11 +118,20 @@
       chips.appendChild(b);
     });
 
+    function applyPos() {
+      if (!state.pos) return;
+      const { left, top } = state.pos;
+      const style = `left:${left}px;top:${top}px;right:auto;bottom:auto;`;
+      panel.style.cssText = (panel.style.cssText || "").replace(/left:[^;]+;|top:[^;]+;|right:[^;]+;|bottom:[^;]+;/g, "") + style;
+      fab.style.cssText = (fab.style.cssText || "").replace(/left:[^;]+;|top:[^;]+;|right:[^;]+;|bottom:[^;]+;/g, "") + style;
+    }
+
     function render() {
       const showFab = state.alwaysOn && !state.open;
       fab.classList.toggle("ap-hidden", !showFab);
       panel.classList.toggle("ap-hidden", !state.open);
       alwaysBtn.textContent = state.alwaysOn ? "Always on ✓" : "Always on";
+      applyPos();
       log.innerHTML = "";
       state.messages.forEach((m) => {
         const div = document.createElement("div");
@@ -141,6 +148,47 @@
       log.scrollTop = log.scrollHeight;
     }
 
+    /** Drag panel (header) or FAB — does not touch host page layout. */
+    function makeDraggable(handle, target) {
+      let dragging = false;
+      let sx = 0;
+      let sy = 0;
+      let ol = 0;
+      let ot = 0;
+
+      const onDown = (e) => {
+        if (e.target.closest("button")) return;
+        dragging = true;
+        const rect = target.getBoundingClientRect();
+        sx = e.clientX;
+        sy = e.clientY;
+        ol = rect.left;
+        ot = rect.top;
+        target.classList.add("ap-dragging");
+        e.preventDefault();
+      };
+      const onMove = (e) => {
+        if (!dragging) return;
+        const left = Math.max(8, Math.min(window.innerWidth - 80, ol + (e.clientX - sx)));
+        const top = Math.max(8, Math.min(window.innerHeight - 80, ot + (e.clientY - sy)));
+        state.pos = { left, top };
+        applyPos();
+      };
+      const onUp = () => {
+        if (!dragging) return;
+        dragging = false;
+        target.classList.remove("ap-dragging");
+        if (state.pos) chrome.storage.sync.set({ fmPos: state.pos });
+      };
+
+      handle.addEventListener("pointerdown", onDown);
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    }
+
+    makeDraggable(panel.querySelector(".ap-fm-head"), panel);
+    makeDraggable(fab, fab);
+
     function lastAssistant() {
       for (let i = state.messages.length - 1; i >= 0; i--) {
         if (state.messages[i].role === "assistant") return state.messages[i].text;
@@ -152,7 +200,7 @@
       chrome.storage.sync.get(["profile"], async (data) => {
         state.messages.push({
           role: "system",
-          text: "Autofilling (opens each Greenhouse dropdown, types, clicks option)…",
+          text: "Autofilling profile fields…",
         });
         state.open = true;
         render();
@@ -173,7 +221,7 @@
           role: "system",
           text: filled.length
             ? `Autofilled ${filled.length} field(s). Review remaining requireds + resume.`
-            : "No matching fields — open the Apply form, then Autofill again (must run inside the Greenhouse iframe).",
+            : "No matching fields — open the Apply form, then Autofill again.",
         });
         render();
       });
@@ -194,15 +242,24 @@
           context: `${document.title}\n${location.href}`,
         });
         if (res?.error) throw new Error(res.error);
+        const via =
+          res?.via === "mac"
+            ? "via Mac FM"
+            : res?.via === "local"
+              ? "via local draft"
+              : "via cloud";
         state.messages.push({
           role: "assistant",
-          text: res?.answer || "(empty)",
-          via: res?.via === "mac" ? "via Mac FM" : "via cloud",
+          text: res?.answer || "(empty — try Sync Profile in the extension popup)",
+          via,
         });
       } catch (err) {
+        const msg = String(err?.message || err);
         state.messages.push({
           role: "system",
-          text: String(err?.message || err),
+          text: /abort/i.test(msg)
+            ? "Timed out talking to FM/cloud — try Send again (local draft usually still works)."
+            : msg,
         });
       } finally {
         state.busy = false;
@@ -210,7 +267,9 @@
       }
     }
 
-    fab.addEventListener("click", () => {
+    fab.addEventListener("click", (e) => {
+      // Ignore click that ends a drag
+      if (e.detail === 0) return;
       state.open = true;
       render();
     });
@@ -239,7 +298,7 @@
       state.messages = [
         {
           role: "system",
-          text: "Chat or tap Autofill — profile fields fill locally in seconds.",
+          text: "Drag the header to move. Tap Autofill or paste a question.",
         },
       ];
       render();
@@ -251,12 +310,13 @@
       }
     });
 
-    chrome.storage.sync.get(["alwaysOn", "autoFillOnAts"], (data) => {
+    chrome.storage.sync.get(["alwaysOn", "autoFillOnAts", "fmPos"], (data) => {
       if (typeof data.alwaysOn === "boolean") state.alwaysOn = data.alwaysOn;
+      if (data.fmPos?.left != null) state.pos = data.fmPos;
       render();
-      if (data.autoFillOnAts !== false && (isAts || hasFormSignals())) {
-        // Auto-run once form is present
-        setTimeout(runAutofill, 800);
+      // Only auto-fill when user explicitly enabled it in the popup.
+      if (data.autoFillOnAts === true && (isAts || hasFormSignals())) {
+        setTimeout(runAutofill, 1200);
       }
     });
 
@@ -275,5 +335,8 @@
       }
       if (msg?.type === "ap-run-autofill") runAutofill();
     });
+
+    // Suppress unused-var lint for isTop in frames
+    void isTop;
   }
 })();

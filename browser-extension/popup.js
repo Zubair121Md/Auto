@@ -8,7 +8,7 @@ const status = document.getElementById("status");
 
 chrome.storage.sync.get(["alwaysOn", "apiBase", "autoFillOnAts"], (data) => {
   alwaysOn.checked = data.alwaysOn !== false;
-  autoFillOnAts.checked = data.autoFillOnAts !== false;
+  autoFillOnAts.checked = data.autoFillOnAts === true;
   apiBase.value = data.apiBase || "https://auto-6myx.onrender.com";
 });
 

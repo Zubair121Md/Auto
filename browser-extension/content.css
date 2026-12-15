@@ -1,16 +1,25 @@
+/* Overlay only — never participates in host page layout/flow. */
 #ap-fm-root {
   all: initial;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  overflow: visible !important;
+  z-index: 2147483645 !important;
+  pointer-events: none !important;
   font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
 }
 
 #ap-fm-root * {
   box-sizing: border-box;
+  pointer-events: auto;
 }
 
 #ap-fm-fab {
   position: fixed !important;
-  right: 16px !important;
-  bottom: 16px !important;
+  right: 16px;
+  bottom: 16px;
   z-index: 2147483646 !important;
   width: 56px;
   height: 56px;
@@ -20,9 +29,16 @@
   color: #fff;
   font-weight: 800;
   font-size: 14px;
-  cursor: pointer;
+  cursor: grab;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
-  pointer-events: auto !important;
+  touch-action: none;
+  user-select: none;
+}
+
+#ap-fm-fab.ap-dragging,
+#ap-fm-panel.ap-dragging {
+  cursor: grabbing !important;
+  opacity: 0.92;
 }
 
 #ap-fm-panel {
@@ -40,6 +56,7 @@
   border-radius: 16px;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.2);
   overflow: hidden;
+  touch-action: none;
 }
 
 #ap-fm-panel.ap-hidden {
@@ -58,6 +75,9 @@
   padding: 10px 12px;
   border-bottom: 1px solid #e5e7eb;
   background: #f8fafc;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
 }
 
 .ap-fm-head strong {
