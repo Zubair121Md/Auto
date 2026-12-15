@@ -19,9 +19,9 @@ def test_manual_import_matches_role_and_lpa():
     response = client.post(
         "/api/v1/jobs/import",
         json={
-            "url": "https://jobs.example-corp.test/jobs/ba-1",
-            "job_title": "Business Analyst",
-            "company_name": "Acme Analytics",
+            "url": "https://boards.greenhouse.io/acmetestba/jobs/880011",
+            "job_title": "Business Analyst Role Unique BA9",
+            "company_name": "Acme Analytics Unique BA9",
             "location": "Bengaluru, India",
             "description_text": (
                 "Looking for a business analyst with SQL, Excel, stakeholder management. "
@@ -43,6 +43,7 @@ def test_manual_import_matches_role_and_lpa():
             "role_slug": job["matched_role_slug"],
             "verified_only": "false",
             "cities": "hyderabad,bangalore",
+            "q": "Unique BA9",
         },
     )
     assert listed.status_code == 200
@@ -63,3 +64,72 @@ def test_duplicate_import_updates_not_duplicates():
     assert first.status_code == 200
     assert second.status_code == 200
     assert first.json()["id"] == second.json()["id"]
+
+
+def test_applied_job_not_reopened_by_rescrape():
+    client = TestClient(create_app())
+    payload = {
+        "url": "https://boards.greenhouse.io/acme/jobs/999001",
+        "job_title": "Junior Analyst Unique AP1",
+        "company_name": "Acme Unique Applied Co",
+        "location": "Bengaluru, India",
+        "description_text": "SQL Excel 0-2 years. 8-10 LPA.",
+    }
+    created = client.post("/api/v1/jobs/import", json=payload)
+    assert created.status_code == 200
+    job_id = created.json()["id"]
+    applied = client.post(f"/api/v1/jobs/{job_id}/applied")
+    assert applied.status_code == 200
+    assert applied.json()["user_state"] == "applied"
+
+    # Re-scrape with different JD text (new content hash) + trailing slash URL
+    again = client.post(
+        "/api/v1/jobs/import",
+        json={
+            **payload,
+            "url": payload["url"] + "/",
+            "description_text": payload["description_text"] + " Hybrid onsite.",
+        },
+    )
+    assert again.status_code == 200
+    assert again.json()["id"] == job_id
+    assert again.json()["user_state"] == "applied"
+
+    open_feed = client.get(
+        "/api/v1/jobs",
+        params={
+            "verified_only": "false",
+            "cities": "hyderabad,bangalore",
+            "unapplied_only": "true",
+            "q": "Junior Analyst Unique AP1",
+        },
+    )
+    assert open_feed.status_code == 200
+    assert all(item["id"] != job_id for item in open_feed.json())
+
+
+def test_dismissed_job_not_reopened_by_title_company():
+    client = TestClient(create_app())
+    payload = {
+        "url": "https://boards.greenhouse.io/acme/jobs/999002",
+        "job_title": "Skip Me Analyst Unique SK1",
+        "company_name": "Skip Unique Co",
+        "location": "Hyderabad, India",
+        "description_text": "Fresher analyst role 0-1 years.",
+    }
+    created = client.post("/api/v1/jobs/import", json=payload)
+    job_id = created.json()["id"]
+    assert client.post(f"/api/v1/jobs/{job_id}/dismiss").status_code == 200
+
+    # Different URL, same title+company — must attach to dismissed row
+    again = client.post(
+        "/api/v1/jobs/import",
+        json={
+            **payload,
+            "url": "https://jobs.lever.co/skipunique/abc-def",
+            "description_text": "Fresher analyst role 0-1 years. Updated copy.",
+        },
+    )
+    assert again.status_code == 200
+    assert again.json()["id"] == job_id
+    assert again.json()["user_state"] == "dismissed"

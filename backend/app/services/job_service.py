@@ -6,7 +6,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, load_only
 
 from app.integrations.adzuna import AdzunaAdapter
@@ -130,12 +130,19 @@ def _apply_match(db: Session, job: Job, profile: CandidateProfile, normalized: d
     db.add(match)
 
 
-def upsert_normalized_job(
-    db: Session, normalized: dict[str, Any], profile: CandidateProfile
-) -> tuple[Job, bool]:
-    existing: Job | None = None
+_DONE_STATES = frozenset({"applied", "dismissed"})
+
+
+def _norm_url(url: str) -> str:
+    from app.utils.normalize import canonicalize_url
+
+    return canonicalize_url(url or "").rstrip("/").lower()
+
+
+def _find_existing_job(db: Session, normalized: dict[str, Any]) -> Job | None:
+    """Match scrapes to known rows so applied/skipped jobs never reopen as new."""
     if normalized.get("source_job_id"):
-        existing = (
+        hit = (
             db.query(Job)
             .filter(
                 Job.source_name == normalized["source_name"],
@@ -143,12 +150,60 @@ def upsert_normalized_job(
             )
             .first()
         )
-    if not existing:
-        existing = (
+        if hit:
+            return hit
+
+    url = _norm_url(str(normalized.get("canonical_url") or ""))
+    if url and url != "about:blank":
+        # Same listing URL (any source), with/without trailing slash.
+        url_norm = func.lower(func.regexp_replace(Job.canonical_url, "/+$", ""))
+        done_first = case((Job.user_state.in_(list(_DONE_STATES)), 0), else_=1)
+        hit = (
             db.query(Job)
-            .filter(Job.content_hash == normalized["content_hash"])
+            .filter(url_norm == url)
+            .order_by(done_first, Job.last_seen_at.desc())
             .first()
         )
+        if hit:
+            return hit
+
+    hit = db.query(Job).filter(Job.content_hash == normalized["content_hash"]).first()
+    if hit:
+        return hit
+
+    title = (normalized.get("job_title") or "").strip().lower()
+    company = (normalized.get("company_name") or "").strip().lower()
+    if not title or not company:
+        return None
+
+    # Prefer absorbing into an applied/skipped sibling (same title+company).
+    done_first = case((Job.user_state.in_(list(_DONE_STATES)), 0), else_=1)
+    siblings = (
+        db.query(Job)
+        .filter(
+            func.lower(Job.job_title) == title,
+            func.lower(Job.company_name) == company,
+        )
+        .order_by(done_first, Job.last_seen_at.desc())
+        .limit(20)
+        .all()
+    )
+    for job in siblings:
+        if job.user_state in _DONE_STATES:
+            return job
+    # Same title+company+rough location → update instead of duplicating.
+    loc = (normalized.get("location") or "").strip().lower()
+    for job in siblings:
+        jl = (job.location or "").strip().lower()
+        if not loc or not jl or loc in jl or jl in loc:
+            return job
+    return None
+
+
+def upsert_normalized_job(
+    db: Session, normalized: dict[str, Any], profile: CandidateProfile
+) -> tuple[Job, bool]:
+    existing = _find_existing_job(db, normalized)
 
     junior_ok = is_junior_experience_job(
         normalized.get("job_title") or "",
@@ -158,7 +213,9 @@ def upsert_normalized_job(
     )
 
     if existing:
+        prior_state = existing.user_state or "new"
         existing.last_seen_at = datetime.now(timezone.utc)
+        # Keep identity fields fresh, but never reopen applied/skipped into Open.
         existing.description_text = normalized["description_text"] or existing.description_text
         existing.location = normalized["location"] or existing.location
         existing.lpa_min = normalized.get("lpa_min") or existing.lpa_min
@@ -167,6 +224,13 @@ def upsert_normalized_job(
             existing.experience_min = normalized.get("experience_min")
         if normalized.get("experience_max") is not None:
             existing.experience_max = normalized.get("experience_max")
+        if normalized.get("source_job_id") and not existing.source_job_id:
+            existing.source_job_id = normalized["source_job_id"]
+        if normalized.get("canonical_url") and (
+            not existing.canonical_url or existing.canonical_url == "about:blank"
+        ):
+            existing.canonical_url = normalized["canonical_url"]
+        existing.content_hash = normalized.get("content_hash") or existing.content_hash
         # Keep senior / 3+ YOE roles out of the active junior feed
         if not junior_ok:
             existing.status = "expired"
@@ -174,8 +238,10 @@ def upsert_normalized_job(
             if "experience_above_0_2" not in prior_issues:
                 prior_issues.append("experience_above_0_2")
             existing.qc_json = {**(existing.qc_json or {}), "issues": prior_issues}
-        else:
+        elif prior_state not in _DONE_STATES:
             existing.status = normalized.get("status") or existing.status
+        # Critical: never reset applied / dismissed from a re-scrape
+        existing.user_state = prior_state
         db.query(JobMatch).filter(JobMatch.job_id == existing.id).delete()
         _apply_match(db, existing, profile, normalized)
         db.commit()
@@ -184,6 +250,7 @@ def upsert_normalized_job(
 
     fields = {k: v for k, v in normalized.items() if hasattr(Job, k)}
     fields.setdefault("portal_status", "discovered")
+    fields.setdefault("user_state", "new")
     if not junior_ok:
         fields["status"] = "expired"
         fields["qc_json"] = {"issues": ["experience_above_0_2"]}

@@ -557,9 +557,11 @@ def create_verify_tasks(db: Session, limit: int = 40) -> list[AgentTask]:
                 Job.last_seen_at,
                 Job.status,
                 Job.qc_json,
+                Job.user_state,
             )
         )
         .filter(Job.status == "active")
+        .filter(Job.user_state.notin_(["applied", "dismissed"]))
         .filter(~Job.canonical_url.ilike("%example.com%"))
         .filter(~verified)
         .order_by(Job.match_score.desc().nullslast(), Job.last_seen_at.desc())
