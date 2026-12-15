@@ -20,9 +20,33 @@ export function DashboardPage() {
   })
 
   const openable = (stats.data as { openable_listings?: number } | undefined)?.openable_listings
+  const apiWaking =
+    health.isLoading ||
+    health.isError ||
+    (typeof health.data?.status === 'string' && health.data.status !== 'ok')
 
   return (
     <section className="space-y-6">
+      {apiWaking ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {health.isError
+            ? 'API is waking or unreachable (free Render sleeps when idle — often shows as a CORS error in the console). Waiting up to ~90s…'
+            : 'Connecting to API…'}
+          {health.isError ? (
+            <button
+              type="button"
+              className="ml-3 underline"
+              onClick={() => {
+                void health.refetch()
+                void stats.refetch()
+                void settings.refetch()
+              }}
+            >
+              Retry now
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-[var(--accent)]">Hyd + Bangalore</p>

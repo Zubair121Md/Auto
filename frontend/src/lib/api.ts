@@ -24,12 +24,43 @@ async function json<T>(response: Response): Promise<T> {
   return response.json()
 }
 
-/** Render free tier can sleep — retry with long timeout so the UI recovers. */
-async function apiFetch(path: string, init?: RequestInit, retries = 2): Promise<Response> {
+/** One shared wake lock so parallel Dashboard calls don't each cold-start Render. */
+let wakePromise: Promise<void> | null = null
+
+async function ensureApiAwake(): Promise<void> {
+  if (!API_BASE) return
+  if (!wakePromise) {
+    wakePromise = (async () => {
+      // Free Render can take 60–90s to wake; browsers report that as a "CORS" error.
+      for (let i = 0; i < 4; i++) {
+        const ctrl = new AbortController()
+        const timer = setTimeout(() => ctrl.abort(), 90_000)
+        try {
+          const res = await fetch(apiUrl('/health'), { signal: ctrl.signal })
+          clearTimeout(timer)
+          if (res.ok) return
+        } catch {
+          clearTimeout(timer)
+        }
+        await new Promise((r) => setTimeout(r, 2000 * (i + 1)))
+      }
+    })().finally(() => {
+      // Allow a later re-wake if the service sleeps again.
+      setTimeout(() => {
+        wakePromise = null
+      }, 5 * 60_000)
+    })
+  }
+  await wakePromise
+}
+
+/** Render free tier can sleep — wake once, then retry so the UI recovers. */
+async function apiFetch(path: string, init?: RequestInit, retries = 3): Promise<Response> {
+  await ensureApiAwake()
   let lastError: unknown
   for (let attempt = 0; attempt <= retries; attempt++) {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 55_000)
+    const timer = setTimeout(() => controller.abort(), 90_000)
     try {
       const response = await fetch(apiUrl(path), {
         ...init,
@@ -40,16 +71,18 @@ async function apiFetch(path: string, init?: RequestInit, retries = 2): Promise<
     } catch (err) {
       clearTimeout(timer)
       lastError = err
-      // brief pause then retry (helps after Render wake)
+      // Drop wake cache and try again (service may still be coming up).
+      wakePromise = null
       if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)))
+        await ensureApiAwake()
+        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)))
       }
     }
   }
   const message =
     lastError instanceof Error && lastError.name === 'AbortError'
-      ? 'API timed out — Render may be waking from sleep. Wait ~30s and refresh.'
-      : `API unreachable (${lastError instanceof Error ? lastError.message : 'network error'}). If using free Render, wait for wake and retry.`
+      ? 'API timed out — Render is waking from sleep (~60–90s). Wait and refresh.'
+      : `API unreachable (${lastError instanceof Error ? lastError.message : 'network error'}). Free Render sleeps when idle — wait ~90s and retry. Browser may show this as a CORS error while the server is down.`
   throw new Error(message)
 }
 

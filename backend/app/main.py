@@ -52,7 +52,8 @@ def create_app() -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
-    # Always include known web origin; merge with APP_CORS_ORIGINS from env
+    # Always include known web origin; merge with APP_CORS_ORIGINS from env.
+    # Also allow any *.vercel.app preview (regex) so deploys don't look like "CORS failures".
     origins = list(
         dict.fromkeys(
             [
@@ -66,6 +67,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
+        allow_origin_regex=r"https://.*\.vercel\.app",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
