@@ -1,11 +1,11 @@
 import type { Page } from "playwright";
 
 const NAME_INPUT =
-  '#first_name, input[name="first_name"], input[name="firstName"], input[name="_systemfield_name"], input[autocomplete="given-name"], input[autocomplete="name"]';
+  '#first_name, input[name="first_name"], input[name="firstName"], input[name="_systemfield_name"], input[autocomplete="given-name"], input[autocomplete="name"], input[data-automation-id*="firstName" i], input[data-automation-id*="legalName" i], input[aria-label*="First Name" i]';
 const EMAIL_INPUT =
-  'input[type="email"], input[name="email"], input[name="Email"], input[autocomplete="email"]';
+  'input[type="email"], input[name="email"], input[name="Email"], input[autocomplete="email"], input[data-automation-id*="email" i], input[aria-label*="Email" i]';
 const APPLY_NAME =
-  /^(apply(\s+for\s+(this\s+)?(job|role|position))?|apply\s+now|apply\s+manually)$/i;
+  /^(apply(\s+for\s+(this\s+)?(job|role|position))?|apply\s+now|apply\s+manually|start (your )?application)$/i;
 
 function isListingUrl(url: string): boolean {
   const u = url.toLowerCase();
@@ -16,6 +16,8 @@ function isListingUrl(url: string): boolean {
   if (/jobs\.ashbyhq\.com\/[^/]+\/[0-9a-f-]{8,}/i.test(u) && !/\/application/i.test(u))
     return true;
   if (/jobs\.lever\.co\/[^/]+\/[^/]+\/?$/i.test(u) && !/\/apply/i.test(u)) return true;
+  // Workday JD / job detail (not yet on applyflow)
+  if (/myworkdayjobs\.com/i.test(u) && !/\/(apply|applyflow|instancedata)/i.test(u)) return true;
   return /\/jobs?\/|\/careers?\/|\/listing\//i.test(u);
 }
 
@@ -35,6 +37,16 @@ export async function pageLooksLikeApplyForm(page: Page): Promise<boolean> {
   if (/\/application\b|#app\b|\/apply/i.test(url)) {
     const emails = await page.locator(EMAIL_INPUT).count().catch(() => 0);
     return emails > 0;
+  }
+  // Workday applyflow / wizard steps
+  if (/myworkdayjobs\.com/i.test(url) && /apply|applyflow|instancedata/i.test(url)) {
+    const wd = await page
+      .locator(
+        "[data-automation-id], input:visible, textarea:visible, [aria-haspopup='listbox']"
+      )
+      .count()
+      .catch(() => 0);
+    return wd > 2;
   }
   // Name+email together (avoid footer newsletter email-only)
   const emails = await page.locator(EMAIL_INPUT).count().catch(() => 0);
@@ -147,6 +159,7 @@ async function tryDirectApplicationUrl(page: Page): Promise<boolean> {
     await page.goto(applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => undefined);
     return true;
   }
+  // Workday: stay on JD and click Apply (SPA); no reliable /apply URL append.
   return false;
 }
 

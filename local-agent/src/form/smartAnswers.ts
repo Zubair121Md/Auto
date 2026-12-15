@@ -285,16 +285,36 @@ export function choiceCandidates(labelBlob: string): string[] | null {
     return ["Yes", "I acknowledge", "Acknowledge", "I agree", "I confirm", "I understand", "Accept"];
   if (/audio or video recording|recording is conducted/.test(t))
     return ["Yes", "I understand", "Agree", "Acknowledge", "Opt in", "Accept"];
-  if (/\bgender\b/.test(t)) return ["Man", "Male"];
-  if (/\brace\b|ethnicity|ethnic background/.test(t)) return ["Asian - Indian", "Indian", "South Asian", "Asian"];
-  if (/hispanic|latino/.test(t)) return ["No"];
-  if (/veteran/.test(t)) return ["I am not a protected veteran", "not a protected veteran", "No"];
-  if (/disabilit|sexual orientation|transgender/.test(t))
+  if (/\bgender\b|gender identity|sex\b/.test(t)) return ["Male", "Man", "M"];
+  if (/\brace\b|ethnicity|ethnic background|racial/.test(t))
+    return ["Asian", "Asian - Indian", "Indian", "South Asian", "Asian (Not Hispanic or Latino)"];
+  if (/hispanic|latino/.test(t)) return ["No", "Not Hispanic or Latino"];
+  if (/veteran/.test(t))
+    return ["I am not a protected veteran", "I am not a veteran", "not a protected veteran", "No"];
+  if (/disabilit/.test(t))
+    return [
+      "I don't wish to answer",
+      "I do not want to answer",
+      "I do not wish to answer",
+      "Prefer not to say",
+      "Decline to Answer",
+      "No, I don't have a disability",
+    ];
+  if (/sexual orientation|transgender|lgbt/.test(t))
     return ["I don't wish to answer", "I do not wish to answer", "Prefer not to say", "Decline"];
   if (/18 years|age of 18|over 18/.test(t)) return ["Yes"];
   if (/willing to relocate|open to relocat|work from (the )?office|onsite|hybrid|in-office/.test(t)) return ["Yes"];
   if (/background (check|verification)/.test(t)) return ["Yes"];
   if (/non[- ]compete|restrictive covenant/.test(t)) return ["No"];
+  // Workday My Information / Experience staples
+  if (/country.*(phone|dial)|phone.*country|country code/.test(t)) return ["India", "+91", "IN"];
+  if (/^country$|country\/?region|country of residence/.test(t)) return ["India"];
+  if (/how did you hear|where did you hear|source \(/.test(t))
+    return ["LinkedIn", "Internet Search", "Company Website", "Job Board", "Other"];
+  if (/are you (at least )?18|over the age of 18/.test(t)) return ["Yes"];
+  if (/require (visa )?sponsorship|will you (now|in the future) require sponsorship/.test(t))
+    return ["No"];
+  if (/authorized to work|legally authorized|eligib(le|ility) to work/.test(t)) return ["Yes"];
   return null;
 }
 

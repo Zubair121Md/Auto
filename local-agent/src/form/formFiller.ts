@@ -103,9 +103,12 @@ export async function handleOpenQuestions(
   const report: FillReport = { filled: [], skipped: [], manualAnswers: [] };
   if (page.isClosed()) return report;
 
-  const textareas = page.locator("textarea:visible");
+  // Workday Application Questions often use textarea; also catch long text inputs.
+  const textareas = page.locator(
+    "textarea:visible, input[type='text'][aria-required='true']:visible, input[data-automation-id*='question' i]:visible"
+  );
   const count = await textareas.count().catch(() => 0);
-  const maxQ = Math.min(count, 5);
+  const maxQ = Math.min(count, 8);
 
   const jobCtx = [
     packet.job?.title && `Title: ${packet.job.title}`,
@@ -151,7 +154,17 @@ export async function handleOpenQuestions(
     if (existing?.trim()) continue;
     const required =
       /\*\s*$/.test(question) ||
-      (await area.evaluate(`(el) => el.required || el.getAttribute("aria-required") === "true"`).catch(() => false));
+      /application question|please (describe|explain|provide)|why (do you|are you)|tell us/i.test(question) ||
+      (await area
+        .evaluate(`(el) => el.required || el.getAttribute("aria-required") === "true" || (el.tagName === "TEXTAREA")`)
+        .catch(() => false));
+    // Skip short identity fields that look like text inputs
+    const tag = String((await area.evaluate(`(el) => el.tagName`).catch(() => "")) || "");
+    if (
+      /first name|last name|email|phone|city|country|linkedin|github/i.test(question) &&
+      tag !== "TEXTAREA"
+    )
+      continue;
     if (!required) continue;
     // Never auto-fill comments with RAG/KB dumps
     if (/candidate comments|additional (comments|info)|anything else/.test(blob)) {

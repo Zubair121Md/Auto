@@ -19,7 +19,7 @@ export type WizardResult = {
   message: string;
 };
 
-const MAX_STEPS = 10;
+const MAX_STEPS = 12;
 
 const phaseStart = Date.now();
 const phase = (label: string) => {
@@ -29,8 +29,9 @@ const phase = (label: string) => {
 /** One in-page pass that tags the first visible Next and Submit buttons with data-ap-btn. */
 const BUTTON_SCAN = `(() => {
   var norm = function (s) { return String(s || "").replace(/\\s+/g, " ").trim().toLowerCase(); };
-  var isSubmit = function (t) { return /^(submit|send)( application)?$|^finish$|complete application/.test(t); };
-  var isNext = function (t) { return !isSubmit(t) && /^(next|continue|save and continue|save & continue|review|proceed|save)$/.test(t); };
+  var isSubmit = function (t) { return /^(submit|send)( application)?$|^finish$|complete application|submit application$/.test(t); };
+  // Workday uses "Save and Continue"; never treat "Review" alone as Next on the Review page.
+  var isNext = function (t) { return !isSubmit(t) && /^(next|continue|save and continue|save & continue|proceed|save)$/.test(t); };
   document.querySelectorAll("[data-ap-btn]").forEach(function (e) { e.removeAttribute("data-ap-btn"); });
   var res = { next: false, submit: false };
   document.querySelectorAll("button, input[type=submit], a[role=button], a").forEach(function (el) {
@@ -182,11 +183,37 @@ async function runSteps(
       notes.push(`s${step}:browser closed unexpectedly`);
       break;
     }
-    console.log(`[wizard] Step ${step}/${MAX_STEPS} @ ${active.url()}`);
+    const { workdayStepTitle, isWorkdayReview, isWorkdayUrl } = await import("./workdayFill.js");
+    const wdStep = isWorkdayUrl(active.url()) ? await workdayStepTitle(active) : "";
+    console.log(
+      `[wizard] Step ${step}/${MAX_STEPS}${wdStep ? ` (${wdStep})` : ""} @ ${active.url()}`
+    );
 
     phase("step start");
     await waitForHydration(active);
     phase("hydrated");
+
+    // Workday Review: never fill/click Next — highlight Submit and stop.
+    if (isWorkdayUrl(active.url()) && (await isWorkdayReview(active))) {
+      await highlightSubmit(active);
+      return {
+        filled: [...new Set(filled)],
+        notes: [...notes, "Workday Review — Submit highlighted for you"],
+        manualAnswers,
+        steps: step,
+        paused_at: filled.length ? "submit" : "blocked",
+        form_opened: true,
+        activePage: active,
+        message:
+          "Workday Review ready — check all 6 steps, then click Submit yourself.",
+      };
+    }
+
+    // Resume first on My Information (Workday "Autofill with Resume" benefits).
+    if (!filled.some((x) => x.startsWith("resume:"))) {
+      filled.push(...(await tryUploadResume(active, packet)));
+    }
+
     try {
       for (let pass = 0; pass < 2; pass++) {
         const fill = await adapter.fill(active, packet);
@@ -202,9 +229,12 @@ async function runSteps(
     if (active.isClosed()) break;
 
     phase("fill done");
-    filled.push(...(await tryUploadResume(active, packet)));
+    if (!filled.some((x) => x.startsWith("resume:"))) {
+      filled.push(...(await tryUploadResume(active, packet)));
+    }
     phase("resume done");
     try {
+      // Application Questions steps: draft every open text via local heuristics → Mac FM → cloud LLM.
       const report = await handleOpenQuestions(active, packet, { interactive: false });
       filled.push(...report.filled);
       manualAnswers.push(...report.manualAnswers);
@@ -218,15 +248,36 @@ async function runSteps(
     phase("questions done");
     const buttons = await scanButtons(active);
     if (buttons.next) {
+      const beforeUrl = active.url();
+      const beforeTitle = wdStep;
       const clicked = await clickNext(active);
       if (!clicked) {
         notes.push(`s${step}:Next click failed`);
         break;
       }
+      // Workday SPA: wait for step change or new fields after Save and Continue.
       await active
-        .locator("input:visible, textarea:visible, select:visible")
+        .waitForFunction(
+          ({ url, title }) => {
+            const u = location.href;
+            const h =
+              (
+                document.querySelector(
+                  "h1,h2,[data-automation-id='pageHeaderTitleText'],[role='heading']"
+                ) as HTMLElement | null
+              )?.innerText || "";
+            return u !== url || (title !== "__none__" && h && !h.includes(title));
+          },
+          { url: beforeUrl, title: beforeTitle || "__none__" },
+          { timeout: 8_000 }
+        )
+        .catch(() => undefined);
+      await active
+        .locator(
+          "input:visible, textarea:visible, select:visible, [aria-haspopup='listbox']:visible, [data-automation-id]:visible"
+        )
         .first()
-        .waitFor({ timeout: 4_000 })
+        .waitFor({ timeout: 6_000 })
         .catch(() => undefined);
       continue;
     }
